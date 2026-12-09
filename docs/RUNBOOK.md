@@ -313,7 +313,9 @@ The coordinator signs with **its own key, never `~/.ssh/id_ed25519`**:
 
 ```bash
 git fetch origin
-sha=$(git rev-parse origin/main)    # the commit the check and the review ran on
+# The full sha the check and the review ran on, copied from that evidence. Never
+# `origin/main`: a merge since then would be tagged without having been checked.
+sha=<full sha from the evidence>
 git -c gpg.format=ssh \
     -c user.signingkey="$HOME/.config/savethedate/coordinator_release_key.pub" \
     tag -s v3 -m "v3: <what this release carries>
