@@ -133,7 +133,10 @@ if [ "$present" -eq 1 ]; then
   exit 0
 fi
 partial="${SIGNERS}.partial"
-printf '%s\n%s\n' "$(cat "$SIGNERS")" "$wanted" > "$partial"
+# On its own line: inside printf's arguments a failed read would be ignored, and the
+# file would be rewritten without Bill's line.
+current="$(cat "$SIGNERS")"
+printf '%s\n%s\n' "$current" "$wanted" > "$partial"
 chmod 600 "$partial"
 mv -f "$partial" "$SIGNERS"
 echo "wrote $SIGNERS (mode 600): ${COORDINATOR} may now approve releases"

@@ -340,6 +340,8 @@ other principal, and an old tag object pushed again under a new number. While
 it13's `allowed_signers` lists the coordinator, it also refuses any tag, Bill's too,
 whose `scripts/deploy_release.py` lacks the line `REFUSES_RULELESS_COPIES = True`:
 that release would install a copy that accepts any key in the file with no rules.
+If such a tag is otherwise approved, nothing ships at all, not even an older approved
+tag, until a newer tag that has the line is pushed.
 
 **The limit.** Any session on nlt-dev that can read the coordinator key can sign with
 it. Apart from the commit and the rollback, nothing checks that the evidence lines

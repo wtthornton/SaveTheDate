@@ -609,7 +609,33 @@ def test_a_release_that_would_install_a_ruleless_copy_is_refused_while_coordinat
     world.push_main()
     world.tag("v2", world.bill)
 
-    _assert_refused(world, "v2", "with no rules")
+    _assert_tick_refused_for_a_ruleless_copy(world, "v2")
+
+
+def _assert_tick_refused_for_a_ruleless_copy(world: World, tag: str) -> None:
+    before = world.head()
+    assert world.deploy() == EXIT_REFUSED
+    assert world.head() == before
+    assert world.host.calls == []
+    refused = next(line for line in world.log if line.startswith("REFUSED:"))
+    assert f"{tag} is approved" in refused
+    assert "with no rules" in refused
+
+
+@pytest.mark.parametrize("failed_before", [False, True], ids=["new", "in-failed-tags"])
+def test_a_ruleless_approval_does_not_let_an_older_one_ship_in_its_place(
+    world: World, failed_before: bool
+) -> None:
+    _live_and_next(world)
+    world.tag("v2", world.bill)
+    world.commit("an older copy", deploy_script="# no signer rules\n", rules="")
+    world.push_main()
+    world.tag("v3", world.bill)
+    if failed_before:
+        world.config.state_dir.mkdir(parents=True, exist_ok=True)
+        world.config.failed_tags_file.write_text("v3\n")
+
+    _assert_tick_refused_for_a_ruleless_copy(world, "v3")
 
 
 def test_without_the_coordinator_listed_an_older_copy_still_deploys(world: World) -> None:

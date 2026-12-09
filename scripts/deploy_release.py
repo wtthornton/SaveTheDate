@@ -22,11 +22,13 @@ change"), and every other principal is refused:
 The principal is the one `git tag -v` reports on stderr. Its stdout is the tag
 message, which whoever made the tag wrote.
 
-While `allowed_signers` lists COORDINATOR_PRINCIPAL, a tag from either signer is
-refused unless its commit's copy of this file has the whole line
+While `allowed_signers` lists COORDINATOR_PRINCIPAL, an approved tag from either
+signer must also name a commit whose copy of this file has the whole line
 `REFUSES_RULELESS_COPIES = True`. Shipping an older copy would install a script that
-accepts any key in that file with none of these rules. `deploy/trust-coordinator-key.sh`
-is what adds the coordinator to the file.
+accepts any key in that file with none of these rules. An approved tag without the
+line refuses the whole tick, even one that failed before: it still supersedes the
+older approvals, so none of them ships in its place.
+`deploy/trust-coordinator-key.sh` is what adds the coordinator to the file.
 
 One tick:
 
@@ -40,7 +42,8 @@ One tick:
    its signer may approve it, as above: only merged code that was decided on ships.
    Tags that do not count are skipped and logged, so an unsigned tag cannot block a
    real one. If none count, the tick is refused and nothing changes.
-3. Take the newest tag that counts. Stop quietly if it has failed before. A failed tag
+3. Take the newest tag that counts. Refuse if it lacks the line above while the
+   coordinator is listed. Otherwise stop quietly if it has failed before. A failed tag
    is never retried, and an older approval is never shipped in its place; the fix is
    a new tag.
 4. Refuse if the live commit's compose file does not run the image `image.env`
@@ -297,7 +300,11 @@ class Deployer:
         raise Refusal(f"no tag newer than what is live is approved: {', '.join(refused)}")
 
     def problem_with(self, tag: str) -> str | None:
-        """Why `tag` is not a production approval, or None when it is one."""
+        """Why `tag` is not a production approval, or None when it is one.
+
+        Raises Refusal for an approval that must not ship and must not be skipped
+        either: skipping it would ship an older approval it supersedes.
+        """
         verified = self._cmd(
             "git",
             "-c",
@@ -322,15 +329,6 @@ class Deployer:
         )
         if on_main.returncode != 0:
             return "signed, but names a commit that is not on origin/main"
-        if self.coordinator_is_listed():
-            carried = self._cmd("git", "show", f"{tag}^{{commit}}:scripts/deploy_release.py")
-            if carried.returncode != 0 or RULES_LINE not in carried.stdout.split("\n"):
-                return (
-                    "its release would install a deploy script that accepts any key in "
-                    f"{self.config.allowed_signers} with no rules, while "
-                    f"{COORDINATOR_PRINCIPAL} is listed there"
-                )
-
         signer = match.group(1)
         if signer == self.config.owner_principal:
             if CLAIMS_COORDINATOR.search(shown.stdout):
@@ -341,6 +339,15 @@ class Deployer:
                 return f"signed by the coordinator, but {problem}"
         else:
             return f"signed by {signer}, who does not approve releases"
+        if self.coordinator_is_listed():
+            carried = self._cmd("git", "show", f"{tag}^{{commit}}:scripts/deploy_release.py")
+            if carried.returncode != 0 or RULES_LINE not in carried.stdout.split("\n"):
+                raise Refusal(
+                    f"{tag} is approved, but its release would install a deploy script that "
+                    f"accepts any key in {self.config.allowed_signers} with no rules, while "
+                    f"{COORDINATOR_PRINCIPAL} is listed there. No older tag is shipped in "
+                    "its place"
+                )
         self.log(f"{tag} is signed by {signer} and is on origin/main.")
         return None
 
