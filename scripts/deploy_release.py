@@ -1,11 +1,13 @@
-"""Deploy the newest release tag Bill has signed. TAP-12474.
+"""Deploy the newest release tag signed by a trusted key. TAP-12474.
 
     python3 ~/.local/libexec/savethedate/deploy_release.py
 
 `savethedate-deploy.service` runs this on it13 every five minutes. Before it,
 production changed only when someone logged in and ran `scripts/prod.sh deploy` by
-hand. The approval is now a tag. Bill signs `v<N>` with his own SSH key and pushes it.
-That signature is the production approval, and nothing else moves production.
+hand. The approval is now a tag. The coordinator decides a release on gate evidence
+(docs/RUNBOOK.md, "Deploying a change") and signs `v<N>` with a key listed in
+`allowed_signers`, then pushes it. That signature is the production approval, and nothing
+else moves production.
 
 One tick:
 
@@ -14,7 +16,7 @@ One tick:
    `.env.prod` and `image.env` beside the compose file (TAP-10322).
 2. Look at the `v<N>` tags numbered above the live one, newest first. A tag counts
    only if its signature verifies against `allowed_signers` and the commit it names is
-   on `origin/main`: only merged code that Bill approved ships. Tags that do not count
+   on `origin/main`: only merged code that was decided on ships. Tags that do not count
    are skipped and logged, so an unsigned tag cannot block a real one. If none count,
    the tick is refused and nothing changes.
 3. Take the newest tag that counts. Stop quietly if it has failed before. A failed tag

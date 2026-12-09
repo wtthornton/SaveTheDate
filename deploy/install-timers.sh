@@ -133,7 +133,7 @@ systemctl --user enable --now savethedate-backup.timer savethedate-restore-drill
 
 # The deploy timer verifies every tag against this file. Without it every tick would
 # be refused, so it is not switched on until the file exists. List only the keys
-# whose signature is a production approval: Bill's.
+# whose signature is a production approval: only the release signer's.
 if [ -s "$ALLOWED_SIGNERS" ]; then
   systemctl --user enable --now savethedate-deploy.timer
 else

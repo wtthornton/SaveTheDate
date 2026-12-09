@@ -280,17 +280,37 @@ curl -sS -o /dev/null -w '%{http_code}\n' "https://wedding.tapphouse.co/invites/
 
 ## Deploying a change
 
-Production deploys itself from a release tag that Bill has signed (TAP-12474).
+Production deploys itself from a release tag signed by a key it13 trusts (TAP-12474).
 Nobody logs in to it13 to run `scripts/prod.sh deploy`.
 
-**To release**, Bill signs a tag on a commit that is already on `main`, pushes it,
-and pushes the image built from it. Both happen on nlt-dev. The tags are `v1`, `v2`,
-and so on, with a plain number and no dots:
+**Who decides a release.** Pre-production (Bill, 2026-12-09: "fix the rules, the
+workflows, the process so you can be successful ... We're way too tight."), a release is
+the **coordinator's decision**: the watchdog session on Bill's box, not a worker or a
+subagent. It decides on gate evidence: a green full check on the exact commit (the
+gate in `.claude/CLAUDE.md`), a blind review GO from a reviewer that did not write the
+change, and a named rollback (the previous tag and `scripts/prod.sh`'s way back, below).
+It logs the decision and tells Bill in its next report; Bill reads it, he does not
+approve each release. Bill keeps what the gates cannot judge: the signer key it13
+trusts (the one-time setup below), the R2 bucket and token, payments and accounts,
+deleting production data, and the couple's own say over what their guests see.
+
+**To release**, the coordinator signs a tag on a commit that is already on `main`,
+pushes it, and pushes the image built from it. Both happen on nlt-dev. The tags are
+`v1`, `v2`, and so on, with a plain number and no dots. Put the decision in the tag
+message, so the tag says who decided and why:
 
 ```bash
 git fetch origin
 git -c gpg.format=ssh -c user.signingkey="$HOME/.ssh/id_ed25519.pub" \
-    tag -s v3 -m "v3: <what this release carries>" origin/main
+    tag -s v3 -m "v3: <what this release carries>
+
+Approved-via: coordinator (pre-production, Bill 2026-12-09)
+Decided-by: <coordinator session id or name>
+Decided-at: <UTC ISO time>
+Decision: \"<one line why>\"
+Evidence-full-check: <ref to the green gate on this exact commit>
+Evidence-review: <ref to the blind review verdict>
+Rollback: <previous tag and the command that returns to it>" origin/main
 git push origin v3
 scripts/build-image.sh <repository> v3
 ```
@@ -298,7 +318,8 @@ scripts/build-image.sh <repository> v3
 `<repository>` is the image repository production pulls from. It is the part of the
 line in `~/srv/savethedate/image.env` before `:v<N>@sha256:`.
 
-The signature is the production approval. The image is what ships: it13 builds
+The signature (a key in `allowed_signers`) is what it13 checks; the decision lines are the
+record of why. The image is what ships: it13 builds
 nothing (TAP-10322). `scripts/build-image.sh` builds from the commit the tag names
 (`git archive`, so nothing uncommitted can get in), labels the image with that
 commit, and pushes it as `<repository>:v3`. The two steps can run in either order.
