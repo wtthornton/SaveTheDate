@@ -4,10 +4,23 @@
 
 `savethedate-deploy.service` runs this on it13 every five minutes. Before it,
 production changed only when someone logged in and ran `scripts/prod.sh deploy` by
-hand. The approval is now a tag. The coordinator decides a release on gate evidence
-(docs/RUNBOOK.md, "Deploying a change") and signs `v<N>` with a key listed in
-`allowed_signers`, then pushes it. That signature is the production approval, and nothing
-else moves production.
+hand. The approval is now a tag: a signed `v<N>`, pushed. That signature is the
+production approval, and nothing else moves production.
+
+Two principals in `allowed_signers` can approve (docs/RUNBOOK.md, "Deploying a
+change"), and every other principal is refused:
+
+- the owner, OWNER_PRINCIPAL. Refused if the message has an `Approved-via:` line
+  naming the coordinator, which only the coordinator's own key may claim.
+- the coordinator, COORDINATOR_PRINCIPAL, only while PRE_PRODUCTION is true. Its
+  message needs exactly one filled line each of COORDINATOR_LINES. `Decided-commit`
+  must be the tag's full commit sha, `Rollback` must be the live release tag, and the
+  tag's commit must be a strict descendant of the live one. So the first release,
+  with nothing live to name, is the owner's. The other lines are a record: nothing
+  here checks what they say.
+
+The principal is the one `git tag -v` reports on stderr. Its stdout is the tag
+message, which whoever made the tag wrote.
 
 One tick:
 
@@ -15,10 +28,12 @@ One tick:
    `~/srv/savethedate`: a clone of the repository that is nobody's working copy, with
    `.env.prod` and `image.env` beside the compose file (TAP-10322).
 2. Look at the `v<N>` tags numbered above the live one, newest first. A tag counts
-   only if its signature verifies against `allowed_signers` and the commit it names is
-   on `origin/main`: only merged code that was decided on ships. Tags that do not count
-   are skipped and logged, so an unsigned tag cannot block a real one. If none count,
-   the tick is refused and nothing changes.
+   only if its signature verifies against `allowed_signers`, the name inside the
+   signed tag object is the name it was pushed as (an old tag object pushed again
+   under a higher number is refused), the commit it names is on `origin/main`, and
+   its signer may approve it, as above: only merged code that was decided on ships.
+   Tags that do not count are skipped and logged, so an unsigned tag cannot block a
+   real one. If none count, the tick is refused and nothing changes.
 3. Take the newest tag that counts. Stop quietly if it has failed before. A failed tag
    is never retried, and an older approval is never shipped in its place; the fix is
    a new tag.
@@ -93,14 +108,36 @@ PIN_PATTERN = re.compile(
 # Set by `scripts/build-image.sh` to the commit the image was built from.
 REVISION_LABEL = "org.opencontainers.image.revision"
 TAG_PATTERN = re.compile(r"^v(\d+)$")
-GOOD_SIGNATURE = re.compile(r'Good "git" signature for (\S+) with')
+# A whole line of `git tag -v`'s stderr, from its start: nothing quoted inside another
+# line can pass for it.
+GOOD_SIGNATURE = re.compile(r'^Good "git" signature for (\S+) with ', re.MULTILINE)
+SSH_SIGNATURE_START = "\n-----BEGIN SSH SIGNATURE-----"
+
+# Who may approve a release. The coordinator counts only before go-live: setting
+# PRE_PRODUCTION to False and releasing that is how it stops (docs/RUNBOOK.md).
+PRE_PRODUCTION = True
+OWNER_PRINCIPAL = "tapp.thornton@gmail.com"  # what deploy/setup-deploy.sh installs
+COORDINATOR_PRINCIPAL = "savethedate-coordinator"
+COORDINATOR_LINES = (
+    "Approved-via",
+    "Decided-by",
+    "Evidence-full-check",
+    "Evidence-review",
+    "Decided-commit",
+    "Rollback",
+)
+CLAIMS_COORDINATOR = re.compile(r"^\s*Approved-via:.*coordinator", re.IGNORECASE | re.MULTILINE)
 
 Runner = Callable[[Sequence[str], Path], subprocess.CompletedProcess[str]]
 HealthCheck = Callable[[], bool]
 
 
 def run_command(argv: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(list(argv), cwd=cwd, capture_output=True, text=True, check=False)
+    # `replace`: a tag message is bytes anyone who can push chose, and one that is not
+    # UTF-8 must be a tag to refuse, not a crash on every tick.
+    return subprocess.run(
+        list(argv), cwd=cwd, capture_output=True, text=True, errors="replace", check=False
+    )
 
 
 class Refusal(Exception):
@@ -112,6 +149,8 @@ class Config:
     checkout: Path
     allowed_signers: Path
     state_dir: Path
+    pre_production: bool = PRE_PRODUCTION
+    owner_principal: str = OWNER_PRINCIPAL
 
     @classmethod
     def from_environment(cls) -> Config:
@@ -121,6 +160,8 @@ class Config:
             checkout=Path(os.environ.get("SAVETHEDATE_DEPLOY_DIR", home / "srv" / "savethedate")),
             allowed_signers=home / ".config" / "savethedate" / "allowed_signers",
             state_dir=home / ".local" / "state" / "savethedate" / "deploy",
+            pre_production=PRE_PRODUCTION,
+            owner_principal=OWNER_PRINCIPAL,
         )
 
     @property
@@ -216,8 +257,7 @@ class Deployer:
             self.log("No release tag yet.")
             return None
 
-        live = self._cmd("git", "describe", "--exact-match", "--tags", "--match", "v*", "HEAD")
-        live_tag = live.stdout.strip() if live.returncode == 0 else None
+        live_tag = self.live_tag()
         live_number = (tag_number(live_tag) if live_tag else None) or 0
         newer = sorted(
             (t for t in tags if (tag_number(t) or 0) > live_number),
@@ -240,7 +280,7 @@ class Deployer:
                 continue
             if tag in failed:
                 # Never fall back to an older approval: that would ship something
-                # Bill has since superseded.
+                # a newer approval has superseded.
                 self.log(f"{tag} failed to deploy earlier and is not retried. Tag a fix as new.")
                 return None
             return tag
@@ -258,16 +298,68 @@ class Deployer:
             "-v",
             tag,
         )
-        match = GOOD_SIGNATURE.search(f"{verified.stderr}\n{verified.stdout}")
+        match = GOOD_SIGNATURE.search(verified.stderr)
         if verified.returncode != 0 or match is None:
             return f"not signed by a key in {self.config.allowed_signers}"
+        shown = self._cmd("git", "cat-file", "tag", f"refs/tags/{tag}")
+        if shown.returncode != 0:
+            return "its tag object cannot be read"
+        headers = shown.stdout.partition("\n\n")[0].split("\n")
+        if [line for line in headers if line.startswith("tag ")] != [f"tag {tag}"]:
+            return "signed, but under another name than the one it was pushed as"
         on_main = self._cmd(
             "git", "merge-base", "--is-ancestor", f"{tag}^{{commit}}", "origin/main"
         )
         if on_main.returncode != 0:
             return "signed, but names a commit that is not on origin/main"
-        self.log(f"{tag} is signed by {match.group(1)} and is on origin/main.")
+
+        signer = match.group(1)
+        if signer == self.config.owner_principal:
+            if CLAIMS_COORDINATOR.search(shown.stdout):
+                return "says the coordinator approved it, but is signed with the owner's key"
+        elif signer == COORDINATOR_PRINCIPAL:
+            problem = self.problem_with_coordinator_release(tag, shown.stdout)
+            if problem is not None:
+                return f"signed by the coordinator, but {problem}"
+        else:
+            return f"signed by {signer}, who does not approve releases"
+        self.log(f"{tag} is signed by {signer} and is on origin/main.")
         return None
+
+    def problem_with_coordinator_release(self, tag: str, tag_object: str) -> str | None:
+        if not self.config.pre_production:
+            return "its releases stopped counting at go-live"
+        # Only what is above the signature is signed. Git still verifies a tag object
+        # with lines added below it, so those lines are not read.
+        message = tag_object.partition(SSH_SIGNATURE_START)[0].partition("\n\n")[2]
+        said: dict[str, str] = {}
+        for name in COORDINATOR_LINES:
+            prefix = f"{name}:"
+            values = [
+                line.removeprefix(prefix).strip()
+                for line in message.split("\n")
+                if line.startswith(prefix)
+            ]
+            if len(values) != 1 or not values[0]:
+                return f"the message does not have exactly one filled `{prefix}` line"
+            said[name] = values[0]
+
+        commit = self._git("rev-parse", f"{tag}^{{commit}}")
+        if said["Decided-commit"] != commit:
+            return f"`Decided-commit:` is not the tagged commit, {commit}"
+        live = self.live_tag()
+        if live is None or tag_number(live) is None:
+            return "no release tag is live to roll back to; the first release is the owner's"
+        if said["Rollback"] != live:
+            return f"`Rollback:` is not the live release tag, {live}"
+        descends = self._cmd("git", "merge-base", "--is-ancestor", "HEAD", commit)
+        if commit == self._git("rev-parse", "HEAD") or descends.returncode != 0:
+            return "the tagged commit is not ahead of the live one"
+        return None
+
+    def live_tag(self) -> str | None:
+        live = self._cmd("git", "describe", "--exact-match", "--tags", "--match", "v*", "HEAD")
+        return live.stdout.strip() if live.returncode == 0 else None
 
     def current_pin(self) -> tuple[str, str]:
         """The pinned image `image.env` names now, and the repository it is in.
@@ -352,7 +444,7 @@ class Deployer:
             raise Refusal(f"docker image inspect {reference} gave nothing readable") from None
 
         # The signature approves a commit. This is what ties the image to it: built
-        # from any other commit, it is not what Bill signed. It catches the wrong
+        # from any other commit, it is not what was signed. It catches the wrong
         # image under the right tag. It is not a defence against whoever can push to
         # the registry, who can write any label; the registry is trusted to that extent.
         commit = self._git("rev-parse", f"{tag}^{{commit}}")

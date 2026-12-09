@@ -283,34 +283,67 @@ curl -sS -o /dev/null -w '%{http_code}\n' "https://wedding.tapphouse.co/invites/
 Production deploys itself from a release tag signed by a key it13 trusts (TAP-12474).
 Nobody logs in to it13 to run `scripts/prod.sh deploy`.
 
-**Who decides a release.** Pre-production (Bill, 2026-12-09: "fix the rules, the
-workflows, the process so you can be successful ... We're way too tight."), a release is
-the **coordinator's decision**: the watchdog session on Bill's box, not a worker or a
-subagent. It decides on gate evidence: a green full check on the exact commit (the
-gate in `.claude/CLAUDE.md`), a blind review GO from a reviewer that did not write the
-change, and a named rollback (the previous tag and `scripts/prod.sh`'s way back, below).
-It logs the decision and tells Bill in its next report; Bill reads it, he does not
-approve each release. Bill keeps what the gates cannot judge: the signer key it13
-trusts (the one-time setup below), the R2 bucket and token, payments and accounts,
-deleting production data, and the couple's own say over what their guests see.
+**Two signers.** Bill, as before. Or, while the site is pre-production, the
+**coordinator**: the watchdog session on Bill's box, not a worker or a subagent
+(Bill, 2026-12-09: "fix the rules, the workflows, the process so you can be
+successful ... We're way too tight."). The coordinator decides on a green full check
+on the exact commit (the gate in `.claude/CLAUDE.md`), a blind review GO from a
+reviewer that did not write the change, and a named rollback. It logs the decision and
+tells Bill in its next report; Bill reads it, he does not approve each release.
 
-**To release**, the coordinator signs a tag on a commit that is already on `main`,
-pushes it, and pushes the image built from it. Both happen on nlt-dev. The tags are
-`v1`, `v2`, and so on, with a plain number and no dots. Put the decision in the tag
-message, so the tag says who decided and why:
+**Bill keeps:** passwords and codes, money, new accounts, public posts, production
+secrets, texts or mail sent to guests, live Cloudflare changes, deleting production
+data, Claude permission settings, the couple's say over what guests see, and the
+signer file on it13.
+
+**To release**, sign a tag on a commit that is already on `main`, push it, and push
+the image built from it. All of it happens on nlt-dev. The tags are `v1`, `v2`, and so
+on, with a plain number and no dots. **The first release is Bill's**: there is no live
+tag yet for the coordinator to name as its rollback.
+
+Bill signs with his own key:
 
 ```bash
 git fetch origin
 git -c gpg.format=ssh -c user.signingkey="$HOME/.ssh/id_ed25519.pub" \
+    tag -s v3 -m "v3: <what this release carries>" origin/main
+```
+
+The coordinator signs with **its own key, never `~/.ssh/id_ed25519`**:
+
+```bash
+git fetch origin
+sha=$(git rev-parse origin/main)    # the commit the check and the review ran on
+git -c gpg.format=ssh \
+    -c user.signingkey="$HOME/.config/savethedate/coordinator_release_key.pub" \
     tag -s v3 -m "v3: <what this release carries>
 
 Approved-via: coordinator (pre-production, Bill 2026-12-09)
 Decided-by: <coordinator session id or name>
 Decided-at: <UTC ISO time>
-Decision: \"<one line why>\"
+Decision: <one line why>
 Evidence-full-check: <ref to the green gate on this exact commit>
 Evidence-review: <ref to the blind review verdict>
-Rollback: <previous tag and the command that returns to it>" origin/main
+Decided-commit: $sha
+Rollback: <the tag that is live now, for example v2, and nothing else>" "$sha"
+```
+
+it13 refuses the coordinator's tag unless it has exactly one filled line each of
+`Approved-via`, `Decided-by`, `Evidence-full-check`, `Evidence-review`,
+`Decided-commit` and `Rollback`; `Decided-commit` is the tagged commit's full sha;
+`Rollback` is exactly the live tag (`git -C ~/srv/savethedate describe --tags` on
+it13); and the tagged commit is ahead of the live one. It also refuses a tag signed
+with Bill's key whose `Approved-via` line names the coordinator, a tag signed by any
+other principal, and an old tag object pushed again under a new number.
+
+**The limit.** Any session on nlt-dev that can read the coordinator key can sign with
+it. Apart from the commit and the rollback, nothing checks that the evidence lines
+are true. And each release installs its own copy of the deploy script (step 6 below),
+so merged code can change these rules for the releases after it.
+
+Then, for either signer:
+
+```bash
 git push origin v3
 scripts/build-image.sh <repository> v3
 ```
@@ -318,8 +351,7 @@ scripts/build-image.sh <repository> v3
 `<repository>` is the image repository production pulls from. It is the part of the
 line in `~/srv/savethedate/image.env` before `:v<N>@sha256:`.
 
-The signature (a key in `allowed_signers`) is what it13 checks; the decision lines are the
-record of why. The image is what ships: it13 builds
+The signature is the production approval. The image is what ships: it13 builds
 nothing (TAP-10322). `scripts/build-image.sh` builds from the commit the tag names
 (`git archive`, so nothing uncommitted can get in), labels the image with that
 commit, and pushes it as `<repository>:v3`. The two steps can run in either order.
@@ -332,8 +364,9 @@ Within about five minutes of both, `savethedate-deploy.timer` on it13 runs
 1. fetches `main` and the tags into `~/srv/savethedate`;
 2. looks at the `v<N>` tags numbered above the live one, newest first. A tag
    **counts** only if `git tag -v` verifies it against
-   `~/.config/savethedate/allowed_signers` and the commit it names is on
-   `origin/main`. Tags that don't count are skipped and logged, so an unsigned tag
+   `~/.config/savethedate/allowed_signers`, the commit it names is on
+   `origin/main`, and it meets the signer rules above. Tags that don't count are
+   skipped and logged, so an unsigned tag
    cannot block a signed one. If none count, the tick is refused and nothing changes;
 3. takes the newest tag that counts, and does nothing if that tag has failed before.
    It never falls back to an older approval;
@@ -469,8 +502,8 @@ mode 600. It then runs `deploy/install-timers.sh`. It refuses, and writes nothin
 in four cases: the principal has no line; a line holds no valid key (each one is
 checked with `ssh-keygen -l`); the target already lists a different principal; or
 the first field lists several principals at once. The WebsiteDup file also
-lists WebsiteDup's release bot. That key is left out on purpose, because a signature
-from any key in the SaveTheDate file is a production approval.
+lists WebsiteDup's release bot. That key is left out on purpose: the SaveTheDate file
+holds only keys that may approve a release here.
 
 The `git pull` is for this first setup only. Once deploys run, the checkout sits
 detached at the live tag, and `git pull` fails there. To run it again (say, after
@@ -488,6 +521,30 @@ An unchanged signers file is left alone.
 The checkout must stay clean. The deploy refuses to move a checkout with uncommitted
 changes to tracked files. `.env.prod`, `.env.backup` and `image.env` are gitignored
 and are not affected.
+
+### Adding the coordinator key (not done yet)
+
+The coordinator key does not exist yet. Creating it and adding it to it13 is a
+separate item. **Do not add its line to it13's `allowed_signers` until a release
+carrying the signer rules is live and the installed copy in
+`~/.local/libexec/savethedate/` contains them.** An older copy accepts any key in that
+file with none of the rules. The setup step that adds the line must check the installed
+copy in code. `deploy/setup-deploy.sh` today refuses a second principal. If an older
+copy is ever installed again (a rollback to before these rules), remove the line
+first.
+
+### Go-live checklist (Bill)
+
+Before real guests depend on the site, the coordinator stops being a signer:
+
+1. Set `PRE_PRODUCTION = False` in `scripts/deploy_release.py` and release it.
+2. Remove the `savethedate-coordinator` line from it13's
+   `~/.config/savethedate/allowed_signers`.
+3. On it13, check `allowed_signers`, the installed copy in
+   `~/.local/libexec/savethedate/` and the user units (`systemctl --user cat
+   'savethedate-*'`) are what you expect.
+4. Put your own signing key behind a passphrase or a hardware touch, or take it off
+   nlt-dev.
 
 ### Moving production out of `~/code` (Bill, once)
 

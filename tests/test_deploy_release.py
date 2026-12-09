@@ -1,4 +1,4 @@
-"""The release-tag deploy on it13 (TAP-12474) ships only what Bill signed, and fails safe.
+"""The release-tag deploy on it13 (TAP-12474) ships only what was approved, and fails safe.
 
 `scripts/deploy_release.py` is the only thing that moves production now. These tests
 run it against real git repositories with real SSH-signed tags: an `origin`, and a
@@ -22,17 +22,19 @@ import os
 import shutil
 import subprocess
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pytest
 
 from scripts.deploy_release import (
+    COORDINATOR_PRINCIPAL,
     EXIT_DONE,
     EXIT_FAILED,
     EXIT_REFUSED,
     EXIT_REINSTALL_FAILED,
     EXIT_ROLLBACK_FAILED,
+    PRE_PRODUCTION,
     REVISION_LABEL,
     Config,
     Deployer,
@@ -163,14 +165,28 @@ class World:
 
         self.bill = _keypair(tmp, "bill")
         self.stranger = _keypair(tmp, "stranger")
+        self.coordinator = _keypair(tmp, "coordinator")
+        # Trusted by the file, and nobody who approves releases.
+        self.bot = _keypair(tmp, "bot")
         self.allowed_signers = tmp / "allowed_signers"
-        pub = self.bill.with_suffix(".pub").read_text().strip()
-        self.allowed_signers.write_text(f'bill@example.com namespaces="git" {pub}\n')
+        self.allowed_signers.write_text(
+            "".join(
+                f'{principal} namespaces="git" {key.with_suffix(".pub").read_text().strip()}\n'
+                for principal, key in (
+                    ("bill@example.com", self.bill),
+                    (COORDINATOR_PRINCIPAL, self.coordinator),
+                    ("bot@example.com", self.bot),
+                )
+            )
+        )
 
         self.config = Config(
             checkout=self.checkout,
             allowed_signers=self.allowed_signers,
             state_dir=tmp / "state",
+            # Said here, so these tests hold after go-live flips the committed constant.
+            pre_production=True,
+            owner_principal="bill@example.com",
         )
         self.home = tmp / "home"
         self.home.mkdir()
@@ -247,10 +263,15 @@ class World:
         return (self.checkout / "image.env").read_text().strip().partition("=")[2]
 
     def tag(
-        self, name: str, key: Path | None = None, commit: str = "HEAD", image: bool = True
+        self,
+        name: str,
+        key: Path | None = None,
+        commit: str = "HEAD",
+        image: bool = True,
+        message: str | None = None,
     ) -> None:
         if key is None:
-            _git(self.dev, "tag", "-a", name, "-m", name, commit)
+            _git(self.dev, "tag", "-a", name, "-m", message or name, commit)
         else:
             _git(
                 self.dev,
@@ -262,7 +283,7 @@ class World:
                 "-s",
                 name,
                 "-m",
-                name,
+                message or name,
                 commit,
             )
         _git(self.dev, "push", "-q", "origin", name)
@@ -423,6 +444,179 @@ def test_without_allowed_signers_nothing_is_deployed(world: World) -> None:
 
     assert world.deploy() == EXIT_REFUSED
     assert world.host.calls == []
+
+
+# -- Who may approve (TAP-14862) --------------------------------------------------
+
+
+def _live_and_next(world: World) -> tuple[str, str]:
+    """v1, signed by the owner, goes live; a newer commit is merged. Both commits."""
+    live = world.commit("release one")
+    world.push_main()
+    world.tag("v1", world.bill)
+    assert world.deploy() == EXIT_DONE
+    newer = world.commit("release two")
+    world.push_main()
+    world.host.calls.clear()
+    return live, newer
+
+
+def _decision(commit: str, **changed: str | None) -> str:
+    """A coordinator's tag message. `None` leaves a line out."""
+    lines: dict[str, str | None] = {
+        "Approved-via": "coordinator (pre-production)",
+        "Decided-by": "watchdog",
+        "Evidence-full-check": "gate log",
+        "Evidence-review": "review verdict",
+        "Decided-commit": commit,
+        "Rollback": "v1",
+    }
+    lines.update({name.replace("_", "-"): value for name, value in changed.items()})
+    body = "\n".join(f"{name}: {value}" for name, value in lines.items() if value is not None)
+    return f"v2: a release\n\n{body}"
+
+
+def _assert_refused(world: World, tag: str, why: str) -> None:
+    before = world.head()
+    assert world.deploy() == EXIT_REFUSED
+    assert world.head() == before
+    assert world.host.calls == []
+    ignored = next(line for line in world.log if line.startswith(f"Ignoring {tag}:"))
+    assert why in ignored
+
+
+def test_a_coordinator_release_with_everything_in_order_is_deployed(world: World) -> None:
+    _, newer = _live_and_next(world)
+    world.tag("v2", world.coordinator, message=_decision(newer))
+
+    assert world.deploy() == EXIT_DONE
+    assert world.head() == newer
+
+
+@pytest.mark.parametrize(
+    ("changed", "why"),
+    [
+        ({"Approved_via": None}, "`Approved-via:`"),
+        ({"Decided_by": ""}, "`Decided-by:`"),
+        ({"Evidence_full_check": None}, "`Evidence-full-check:`"),
+        ({"Evidence_review": "one\nEvidence-review: two"}, "`Evidence-review:`"),
+        ({"Decided_commit": None}, "`Decided-commit:`"),
+        ({"Decided_commit": "0" * 40}, "is not the tagged commit"),
+        ({"Rollback": None}, "`Rollback:`"),
+        ({"Rollback": "v0"}, "is not the live release tag, v1"),
+    ],
+    ids=[
+        "no-approved-via",
+        "empty-decided-by",
+        "no-full-check",
+        "two-reviews",
+        "no-decided-commit",
+        "another-commit",
+        "no-rollback",
+        "another-rollback",
+    ],
+)
+def test_a_coordinator_release_with_a_broken_decision_is_refused(
+    world: World, changed: dict[str, str | None], why: str
+) -> None:
+    _, newer = _live_and_next(world)
+    world.tag("v2", world.coordinator, message=_decision(newer, **changed))
+
+    _assert_refused(world, "v2", why)
+
+
+@pytest.mark.parametrize("target", ["the-live-commit", "behind-the-live-commit"])
+def test_a_coordinator_release_must_move_production_forward(
+    world: World, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    behind = _git(world.dev, "rev-parse", "HEAD")
+    live, _ = _live_and_next(world)
+    commit = live if target == "the-live-commit" else behind
+    # Dated before v1, so that on the live commit `git describe` still names v1.
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
+    world.tag("v2", world.coordinator, commit=commit, message=_decision(commit))
+
+    _assert_refused(world, "v2", "not ahead of the live one")
+
+
+def test_the_first_release_cannot_be_the_coordinators(world: World) -> None:
+    commit = world.commit("release one")
+    world.push_main()
+    world.tag("v2", world.coordinator, message=_decision(commit))
+
+    _assert_refused(world, "v2", "the first release is the owner's")
+
+
+def test_after_go_live_the_coordinator_is_refused_whatever_its_message_says(
+    world: World,
+) -> None:
+    """A line in the message that looks like git's own verdict does not make it Bill's."""
+    _, newer = _live_and_next(world)
+    forged = 'Good "git" signature for bill@example.com with ED25519 key SHA256:forged'
+    world.tag("v2", world.coordinator, message=f"{_decision(newer)}\n{forged}")
+    world.config = replace(world.config, pre_production=False)
+
+    _assert_refused(world, "v2", "stopped counting at go-live")
+
+
+def test_lines_added_below_the_signature_are_not_part_of_the_decision(world: World) -> None:
+    _, newer = _live_and_next(world)
+    world.tag("v2", world.coordinator, message=_decision(newer, Rollback=None))
+    raw = _git(world.dev, "cat-file", "tag", "v2")
+    padded = world.tmp / "padded-tag"
+    padded.write_text(f"{raw}\nRollback: v1\n")
+    padded_object = _git(world.dev, "hash-object", "-t", "tag", "-w", str(padded))
+    _git(world.dev, "update-ref", "refs/tags/v2", padded_object)
+    _git(world.dev, "push", "-q", "--force", "origin", "v2")
+
+    _assert_refused(world, "v2", "`Rollback:`")
+
+
+@pytest.mark.parametrize(
+    ("signer", "message", "why"),
+    [
+        ("bill", "v2\n\nApproved-via: coordinator", "signed with the owner's key"),
+        ("bot", "v2", "bot@example.com, who does not approve releases"),
+    ],
+    ids=["owner-key-coordinator-claim", "unknown-principal"],
+)
+def test_a_signature_that_does_not_fit_its_signer_is_refused(
+    world: World, signer: str, message: str, why: str
+) -> None:
+    _live_and_next(world)
+    world.tag("v2", world.bill if signer == "bill" else world.bot, message=message)
+
+    _assert_refused(world, "v2", why)
+
+
+def test_an_old_signed_tag_pushed_again_under_a_higher_number_is_refused(world: World) -> None:
+    """The signature is good and the commit is on main. The name signed is still v1."""
+    _live_and_next(world)
+    world.tag("v2", world.bill)
+    assert world.deploy() == EXIT_DONE
+    world.host.calls.clear()
+    _git(world.dev, "push", "-q", "origin", "refs/tags/v1:refs/tags/v99")
+    world.push_image("v99", built_from=_git(world.dev, "rev-parse", "v1^{commit}"))
+
+    _assert_refused(world, "v99", "under another name")
+
+
+def test_a_tag_message_that_is_not_text_cannot_stop_the_next_release(world: World) -> None:
+    approved = world.commit("approved")
+    world.push_main()
+    world.tag("v1", world.bill)
+    message = world.tmp / "not-utf8"
+    message.write_bytes(b"\xff\xfe\n")
+    _git(world.dev, "tag", "-a", "v99", "-F", str(message))
+    _git(world.dev, "push", "-q", "origin", "v99")
+
+    assert world.deploy() == EXIT_DONE
+    assert world.head() == approved
+
+
+def test_production_reads_the_committed_go_live_switch() -> None:
+    assert isinstance(PRE_PRODUCTION, bool)
+    assert Config.from_environment().pre_production is PRE_PRODUCTION
 
 
 # -- What happens when it fails ---------------------------------------------------
