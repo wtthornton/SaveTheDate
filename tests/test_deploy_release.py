@@ -36,6 +36,7 @@ from scripts.deploy_release import (
     EXIT_ROLLBACK_FAILED,
     PRE_PRODUCTION,
     REVISION_LABEL,
+    RULES_LINE,
     Config,
     Deployer,
     run_command,
@@ -217,15 +218,20 @@ class World:
         self._fake("loginctl", f"echo {answer}")
 
     def commit(
-        self, message: str, deploy_script: str | None = None, compose: str | None = None
+        self,
+        message: str,
+        deploy_script: str | None = None,
+        compose: str | None = None,
+        rules: str = f"{RULES_LINE}\n",
     ) -> str:
+        """`rules` ends a new `deploy_script`: the line that says it knows the signer rules."""
         (self.dev / "file.txt").write_text(message)
         _git(self.dev, "add", "file.txt")
         if compose is not None:
             (self.dev / COMPOSE_FILE).write_text(compose)
             _git(self.dev, "add", COMPOSE_FILE)
         if deploy_script is not None:
-            (self.dev / "scripts" / "deploy_release.py").write_text(deploy_script)
+            (self.dev / "scripts" / "deploy_release.py").write_text(deploy_script + rules)
             _git(self.dev, "add", "scripts/deploy_release.py")
         _git(self.dev, "commit", "-q", "-m", message)
         return _git(self.dev, "rev-parse", "HEAD")
@@ -587,6 +593,67 @@ def test_a_signature_that_does_not_fit_its_signer_is_refused(
     world.tag("v2", world.bill if signer == "bill" else world.bot, message=message)
 
     _assert_refused(world, "v2", why)
+
+
+@pytest.mark.parametrize("principals", [COORDINATOR_PRINCIPAL, f"x@y,{COORDINATOR_PRINCIPAL}"])
+@pytest.mark.parametrize(
+    "rules", ["", f"# {RULES_LINE}\n"], ids=["no-line", "line-only-in-a-comment"]
+)
+def test_a_release_that_would_install_a_ruleless_copy_is_refused_while_coordinator_listed(
+    world: World, principals: str, rules: str
+) -> None:
+    _live_and_next(world)
+    listed = world.allowed_signers.read_text()
+    world.allowed_signers.write_text(listed.replace(COORDINATOR_PRINCIPAL, principals))
+    world.commit("an older copy", deploy_script="# no signer rules\n", rules=rules)
+    world.push_main()
+    world.tag("v2", world.bill)
+
+    _assert_tick_refused_for_a_ruleless_copy(world, "v2")
+
+
+def _assert_tick_refused_for_a_ruleless_copy(world: World, tag: str) -> None:
+    before = world.head()
+    assert world.deploy() == EXIT_REFUSED
+    assert world.head() == before
+    assert world.host.calls == []
+    refused = next(line for line in world.log if line.startswith("REFUSED:"))
+    assert f"{tag} is approved" in refused
+    assert "with no rules" in refused
+
+
+@pytest.mark.parametrize("failed_before", [False, True], ids=["new", "in-failed-tags"])
+def test_a_ruleless_approval_does_not_let_an_older_one_ship_in_its_place(
+    world: World, failed_before: bool
+) -> None:
+    _live_and_next(world)
+    world.tag("v2", world.bill)
+    world.commit("an older copy", deploy_script="# no signer rules\n", rules="")
+    world.push_main()
+    world.tag("v3", world.bill)
+    if failed_before:
+        world.config.state_dir.mkdir(parents=True, exist_ok=True)
+        world.config.failed_tags_file.write_text("v3\n")
+
+    _assert_tick_refused_for_a_ruleless_copy(world, "v3")
+
+
+def test_without_the_coordinator_listed_an_older_copy_still_deploys(world: World) -> None:
+    _live_and_next(world)
+    lines = world.allowed_signers.read_text().splitlines(keepends=True)
+    world.allowed_signers.write_text(
+        "".join(line for line in lines if not line.startswith(COORDINATOR_PRINCIPAL))
+    )
+    older = world.commit("an older copy", deploy_script="# no signer rules\n", rules="")
+    world.push_main()
+    world.tag("v2", world.bill)
+
+    assert world.deploy() == EXIT_DONE
+    assert world.head() == older
+
+
+def test_the_committed_deploy_script_carries_the_line_it_asks_of_releases() -> None:
+    assert RULES_LINE in (ROOT / "scripts" / "deploy_release.py").read_text().split("\n")
 
 
 def test_an_old_signed_tag_pushed_again_under_a_higher_number_is_refused(world: World) -> None:

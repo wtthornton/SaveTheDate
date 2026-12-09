@@ -134,7 +134,7 @@ systemctl --user enable --now savethedate-backup.timer savethedate-restore-drill
 # The deploy timer verifies every tag against this file. Without it every tick would
 # be refused, so it is not switched on until the file exists. List only the keys
 # whose signature may approve a release: Bill's, and while pre-production the
-# coordinator's (docs/RUNBOOK.md, "Deploying a change", says when it may be added).
+# coordinator's, which only deploy/trust-coordinator-key.sh adds (docs/RUNBOOK.md).
 if [ -s "$ALLOWED_SIGNERS" ]; then
   systemctl --user enable --now savethedate-deploy.timer
 else

@@ -336,7 +336,12 @@ it13 refuses the coordinator's tag unless it has exactly one filled line each of
 `Rollback` is exactly the live tag (`git -C ~/srv/savethedate describe --tags` on
 it13); and the tagged commit is ahead of the live one. It also refuses a tag signed
 with Bill's key whose `Approved-via` line names the coordinator, a tag signed by any
-other principal, and an old tag object pushed again under a new number.
+other principal, and an old tag object pushed again under a new number. While
+it13's `allowed_signers` lists the coordinator, it also refuses any tag, Bill's too,
+whose `scripts/deploy_release.py` lacks the line `REFUSES_RULELESS_COPIES = True`:
+that release would install a copy that accepts any key in the file with no rules.
+If such a tag is otherwise approved, nothing ships at all, not even an older approved
+tag, until a newer tag that has the line is pushed.
 
 **The limit.** Any session on nlt-dev that can read the coordinator key can sign with
 it. Apart from the commit and the rollback, nothing checks that the evidence lines
@@ -515,7 +520,11 @@ rotating the key), leave the pull out:
 cd ~/srv/savethedate && deploy/setup-deploy.sh ~/.config/websitedup/allowed_signers tapp.thornton@gmail.com
 ```
 
-An unchanged signers file is left alone.
+An unchanged signers file is left alone. Once the coordinator key is added (below),
+a rerun refuses, because the file lists a second principal. To rotate Bill's key
+then, remove the coordinator line, rerun this, and add the coordinator again. Where
+another section says to rerun this only to reinstall, run `deploy/install-timers.sh`
+instead.
 
 `install-timers.sh` on its own will not enable `savethedate-deploy.timer` until
 `allowed_signers` exists and is non-empty.
@@ -524,16 +533,23 @@ The checkout must stay clean. The deploy refuses to move a checkout with uncommi
 changes to tracked files. `.env.prod`, `.env.backup` and `image.env` are gitignored
 and are not affected.
 
-### Adding the coordinator key (not done yet)
+### Adding the coordinator key (Bill, once; not done yet)
 
-The coordinator key does not exist yet. Creating it and adding it to it13 is a
-separate item. **Do not add its line to it13's `allowed_signers` until a release
-carrying the signer rules is live and the installed copy in
-`~/.local/libexec/savethedate/` contains them.** An older copy accepts any key in that
-file with none of the rules. The setup step that adds the line must check the installed
-copy in code. `deploy/setup-deploy.sh` today refuses a second principal. If an older
-copy is ever installed again (a rollback to before these rules), remove the line
-first.
+The key exists on nlt-dev at `~/.config/savethedate/coordinator_release_key`. it13
+does not trust it yet. After Bill's first signed release that carries
+`deploy/trust-coordinator-key.sh` is live, Bill runs this once on it13:
+
+```bash
+~/srv/savethedate/deploy/trust-coordinator-key.sh
+```
+
+Compare the fingerprint it prints with
+`SHA256:8pgq9Qga8k/r96GHBJHPI9sKiWka7d+Y5rDcno/aFTU`. It writes only when the
+installed deploy script and unit are the live release's and have the signer rules.
+Otherwise it says REFUSED and why. **Never add the line by hand:** an older copy of
+the deploy script accepts any key in that file with none of the rules. If an older
+copy is ever installed again (a rollback or a hand install from before these rules),
+remove the line first.
 
 ### Go-live checklist (Bill)
 
