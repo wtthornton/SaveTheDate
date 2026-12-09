@@ -22,6 +22,12 @@ change"), and every other principal is refused:
 The principal is the one `git tag -v` reports on stderr. Its stdout is the tag
 message, which whoever made the tag wrote.
 
+While `allowed_signers` lists COORDINATOR_PRINCIPAL, a tag from either signer is
+refused unless its commit's copy of this file has the whole line
+`REFUSES_RULELESS_COPIES = True`. Shipping an older copy would install a script that
+accepts any key in that file with none of these rules. `deploy/trust-coordinator-key.sh`
+is what adds the coordinator to the file.
+
 One tick:
 
 1. Fetch `main` and the tags from `origin` into the deploy directory,
@@ -127,6 +133,10 @@ COORDINATOR_LINES = (
     "Rollback",
 )
 CLAIMS_COORDINATOR = re.compile(r"^\s*Approved-via:.*coordinator", re.IGNORECASE | re.MULTILINE)
+# Marks a copy of this file that knows the signer rules. It is read as text from a
+# tag's commit (and by deploy/trust-coordinator-key.sh), so keep the line as written.
+REFUSES_RULELESS_COPIES = True
+RULES_LINE = "REFUSES_RULELESS_COPIES = True"
 
 Runner = Callable[[Sequence[str], Path], subprocess.CompletedProcess[str]]
 HealthCheck = Callable[[], bool]
@@ -312,6 +322,14 @@ class Deployer:
         )
         if on_main.returncode != 0:
             return "signed, but names a commit that is not on origin/main"
+        if self.coordinator_is_listed():
+            carried = self._cmd("git", "show", f"{tag}^{{commit}}:scripts/deploy_release.py")
+            if carried.returncode != 0 or RULES_LINE not in carried.stdout.split("\n"):
+                return (
+                    "its release would install a deploy script that accepts any key in "
+                    f"{self.config.allowed_signers} with no rules, while "
+                    f"{COORDINATOR_PRINCIPAL} is listed there"
+                )
 
         signer = match.group(1)
         if signer == self.config.owner_principal:
@@ -325,6 +343,18 @@ class Deployer:
             return f"signed by {signer}, who does not approve releases"
         self.log(f"{tag} is signed by {signer} and is on origin/main.")
         return None
+
+    def coordinator_is_listed(self) -> bool:
+        """Whether any `allowed_signers` line names the coordinator as a principal.
+
+        The first field may be a quoted, comma-separated list of principals.
+        """
+        text = self.config.allowed_signers.read_text(errors="replace")
+        return any(
+            COORDINATOR_PRINCIPAL in fields[0].replace('"', "").split(",")
+            for fields in (line.split() for line in text.splitlines())
+            if fields and not fields[0].startswith("#")
+        )
 
     def problem_with_coordinator_release(self, tag: str, tag_object: str) -> str | None:
         if not self.config.pre_production:
