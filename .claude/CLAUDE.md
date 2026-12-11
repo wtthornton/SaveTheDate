@@ -5,8 +5,12 @@ FastAPI + PostgreSQL. Server-rendered Jinja2 + htmx 2.x + Tailwind. No Node tool
 ## Commands
 - Postgres: `docker compose up -d db`  (host port 5434, not 5432)
 - Test DB, once: `docker compose exec db createdb -U savethedate savethedate_test`
-- Gate: `.venv/bin/ruff check . && .venv/bin/ruff format --check . && \
-         .venv/bin/mypy app migrations scripts tests && .venv/bin/pytest -q`
+- Install, once in each new checkout or worktree: `scripts/install.sh`
+- Gate: `scripts/check.sh` runs ruff, mypy, the migration round trip and the whole
+  suite. It touches only a database whose name ends in `_test`, and starts Postgres
+  if it is down. It takes several minutes and drives a browser, so on a shared box it
+  is a heavy job. For one story: `scripts/check.sh --static`, then
+  `scripts/check.sh --tests <test files>`.
 - Migrations: `.venv/bin/alembic upgrade head` / `downgrade base`
   **`downgrade base` drops every table in whatever `DATABASE_URL` points at, which
   defaults to the DEV database.** Run the up→down→up round trip against the test DB:
@@ -41,6 +45,12 @@ FastAPI + PostgreSQL. Server-rendered Jinja2 + htmx 2.x + Tailwind. No Node tool
   `app/static/app.css` is **committed** so a deploy never has to run the build, and
   the 110MB binary never has to exist on the server. Rebuild and commit it whenever
   the source changes — `tests/test_stylesheet.py` fails if you forget.
+
+## Tracker and merging
+- Linear: team TAP, project SaveTheDate (P-TAP-24).
+- This project uses no hold label.
+- Pull requests merge with a merge commit pinned to the head that was checked:
+  `gh pr merge <n> --merge --match-head-commit <head sha>`.
 
 ## Invariants — do not break these
 - `guests.invite_token` is in people's inboxes once sent. NEVER re-key or re-issue a
