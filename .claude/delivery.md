@@ -25,7 +25,7 @@ merge-command: gh pr merge <n> --merge --match-head-commit <H>  # .claude/CLAUDE
 # SaveTheDate has no write-epic copy, no docs/agents/ file, no glossary and no decision-record directory (docs/ holds RUNBOOK.md only).
 # Ignored while hold-label is none and no hold-command is set.
 hold-criteria: none
-story-rules: read .claude/CLAUDE.md "Run the up→down→up round trip against the test DB"; after any change under `app/*.py` a story runs `scripts/review-instance.sh reload` on the review instance, not `up`, because the instance imports Python once and keeps serving the old module, while `reload` keeps the port and every invite token; a story that changes a page looks at the screenshots that `tests/test_visual.py` writes to `tests/screenshots/` at 390px and 1440px, because no non-visual test notices a missing breakpoint or an empty hero  # .claude/CLAUDE.md "**`reload` after any change under `app/*.py`.**"; .claude/CLAUDE.md "restarts on the same port, so the URL and every invite token survive"; .claude/CLAUDE.md "Look at them."; .claude/CLAUDE.md "No non-visual test noticed"; .claude/CLAUDE.md "drives Chromium at 390px and 1440px"
+story-rules: read .claude/CLAUDE.md "Run the up→down→up round trip against the test DB"; read .claude/CLAUDE.md "**`reload` after any change under `app/*.py`.**"; read .claude/CLAUDE.md "Look at them."
 owner-steps: read docs/RUNBOOK.md "**Bill keeps:** passwords and codes"
 other-repos: UNKNOWN
 # Nobody logs in to it13 to deploy: a signed release tag pushed from nlt-dev and a timer on it13 do it. The development database is local Compose on host port 5434.
