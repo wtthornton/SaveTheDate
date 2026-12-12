@@ -532,14 +532,10 @@ def test_a_coordinator_release_with_a_broken_decision_is_refused(
 
 
 @pytest.mark.parametrize("target", ["the-live-commit", "behind-the-live-commit"])
-def test_a_coordinator_release_must_move_production_forward(
-    world: World, monkeypatch: pytest.MonkeyPatch, target: str
-) -> None:
+def test_a_coordinator_release_must_move_production_forward(world: World, target: str) -> None:
     behind = _git(world.dev, "rev-parse", "HEAD")
     live, _ = _live_and_next(world)
     commit = live if target == "the-live-commit" else behind
-    # Dated before v1, so that on the live commit `git describe` still names v1.
-    monkeypatch.setenv("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
     world.tag("v2", world.coordinator, commit=commit, message=_decision(commit))
 
     _assert_refused(world, "v2", "not ahead of the live one")
@@ -684,6 +680,108 @@ def test_a_tag_message_that_is_not_text_cannot_stop_the_next_release(world: Worl
 def test_production_reads_the_committed_go_live_switch() -> None:
     assert isinstance(PRE_PRODUCTION, bool)
     assert Config.from_environment().pre_production is PRE_PRODUCTION
+
+
+# -- Which release is live (TAP-14866) --------------------------------------------
+
+
+@pytest.mark.parametrize("junk", ["unsigned", "bot-signed", "old-object-pushed-again"])
+def test_a_tag_on_the_live_commit_that_approves_nothing_does_not_block_the_next_release(
+    world: World, monkeypatch: pytest.MonkeyPatch, junk: str
+) -> None:
+    """What is live is what `image.env` pins, not whichever tag describes the commit."""
+    live, newer = _live_and_next(world)
+    # Dated after v1, so that `git describe` on the live commit would name it.
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2090-01-01T00:00:00Z")
+    if junk == "old-object-pushed-again":
+        _git(world.dev, "push", "-q", "origin", "refs/tags/v1:refs/tags/v99")
+    else:
+        world.tag("v99", world.bot if junk == "bot-signed" else None, commit=live)
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
+    world.tag("v2", world.bill)
+
+    assert world.deploy() == EXIT_DONE
+    assert world.head() == newer
+
+
+def _live_v2_over_v1(world: World) -> str:
+    """The owner signed v1, then v2 on a newer commit; v2 is live. Its commit."""
+    world.commit("release one")
+    world.push_main()
+    world.tag("v1", world.bill)
+    live = world.commit("release two")
+    world.push_main()
+    world.tag("v2", world.bill)
+    assert world.deploy() == EXIT_DONE
+    assert world.head() == live
+    world.host.calls.clear()
+    return live
+
+
+def test_a_later_unsigned_tag_with_a_lower_number_is_not_the_live_release(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It must not lower the floor to let v1 ship, nor be named as a `Rollback`."""
+    live = _live_v2_over_v1(world)
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2090-01-01T00:00:00Z")
+    world.tag("v0", commit=live)
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
+
+    assert world.deploy() == EXIT_DONE
+    assert world.head() == live
+    assert world.host.calls == []
+
+    newer = world.commit("release three")
+    world.push_main()
+    world.tag("v3", world.coordinator, message=_decision(newer, Rollback="v0"))
+    _assert_refused(world, "v3", "is not the live release tag, v2")
+
+
+@pytest.mark.parametrize("how", ["pushed-again-unsigned", "moved-to-another-commit"])
+def test_a_live_tag_that_was_replaced_ships_nothing_older_and_the_owner_can_move_on(
+    world: World, how: str
+) -> None:
+    live = _live_v2_over_v1(world)
+    newer = world.commit("release three")
+    world.push_main()
+    if how == "pushed-again-unsigned":
+        _git(world.dev, "tag", "-f", "-a", "v2", "-m", "v2", live)
+        _git(world.dev, "push", "-q", "--force", "origin", "v2")
+    else:
+        _git(world.dev, "tag", "-d", "v2")
+        _git(world.dev, "push", "-q", "origin", ":refs/tags/v2")
+        world.tag("v2", world.bill, commit=newer)
+
+    assert world.deploy() == EXIT_DONE
+    assert world.head() == live
+    assert world.host.calls == []
+
+    world.tag("v3", world.coordinator, message=_decision(newer, Rollback="v2"))
+    _assert_refused(
+        world,
+        "v3",
+        "image.env pins v2, but tag v2 no longer passes the checks on the live commit; "
+        "the owner's next release clears it",
+    )
+
+    world.tag("v4", world.bill)
+    assert world.deploy() == EXIT_DONE
+    assert world.head() == newer
+
+
+def test_a_pinned_tag_that_is_not_a_release_number_refuses_the_tick(world: World) -> None:
+    _live_and_next(world)
+    world.tag("v2", world.bill)
+    before = world.head()
+    (world.checkout / "image.env").write_text(
+        f"SAVETHEDATE_IMAGE={REPOSITORY}:latest@{_digest('latest')}\n"
+    )
+
+    assert world.deploy() == EXIT_REFUSED
+    assert world.head() == before
+    assert world.host.calls == []
+    refused = next(line for line in world.log if line.startswith("REFUSED:"))
+    assert "pins latest, which is not a release tag" in refused
 
 
 # -- What happens when it fails ---------------------------------------------------

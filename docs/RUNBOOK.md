@@ -333,8 +333,9 @@ Rollback: <the tag that is live now, for example v2, and nothing else>" "$sha"
 it13 refuses the coordinator's tag unless it has exactly one filled line each of
 `Approved-via`, `Decided-by`, `Evidence-full-check`, `Evidence-review`,
 `Decided-commit` and `Rollback`; `Decided-commit` is the tagged commit's full sha;
-`Rollback` is exactly the live tag (`git -C ~/srv/savethedate describe --tags` on
-it13); and the tagged commit is ahead of the live one. It also refuses a tag signed
+`Rollback` is exactly the live tag, which is the tag `~/srv/savethedate/image.env`
+pins on it13 (the `v<N>` in `:v<N>@sha256:`); and the tagged commit is ahead of the
+live one. It also refuses a tag signed
 with Bill's key whose `Approved-via` line names the coordinator, a tag signed by any
 other principal, and an old tag object pushed again under a new number. While
 it13's `allowed_signers` lists the coordinator, it also refuses any tag, Bill's too,
@@ -464,8 +465,7 @@ What a deploy did:
 ```bash
 journalctl --user -u savethedate-deploy.service -n 80 --no-pager
 ./scripts/prod.sh status        # lists a failed deploy under FAILED UNITS
-git -C ~/srv/savethedate describe --tags   # the tag that is live
-cat ~/srv/savethedate/image.env            # the image that is live, by digest
+cat ~/srv/savethedate/image.env            # the live tag, and its image by digest
 ```
 
 **The image and the tag are tied by the commit, and by nothing stronger.** The
@@ -525,6 +525,10 @@ a rerun refuses, because the file lists a second principal. To rotate Bill's key
 then, remove the coordinator line, rerun this, and add the coordinator again. Where
 another section says to rerun this only to reinstall, run `deploy/install-timers.sh`
 instead.
+
+After a rotation, a live tag signed with the old key no longer verifies, so a
+coordinator tag is refused with `image.env pins vN, but tag vN no longer passes the
+checks on the live commit`; Bill's next signed release clears it.
 
 `install-timers.sh` on its own will not enable `savethedate-deploy.timer` until
 `allowed_signers` exists and is non-empty.

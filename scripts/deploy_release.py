@@ -19,6 +19,14 @@ change"), and every other principal is refused:
   with nothing live to name, is the owner's. The other lines are a record: nothing
   here checks what they say.
 
+"Live" means the tag `image.env` pins, never whatever tag describes the checkout's
+commit: anyone who can push can tag that commit. The pinned tag is the live release
+only while it still names the checked-out commit, verifies, carries its own name and
+has a signer who may approve. When it does not, there is nothing to name as a
+`Rollback`, so no coordinator tag counts until the owner releases again. Its number is
+still the floor. A pin whose tag is not `v<N>`, or an `image.env` with no readable
+pin, refuses the tick once there is any release tag.
+
 The principal is the one `git tag -v` reports on stderr. Its stdout is the tag
 message, which whoever made the tag wrote.
 
@@ -35,7 +43,7 @@ One tick:
 1. Fetch `main` and the tags from `origin` into the deploy directory,
    `~/srv/savethedate`: a clone of the repository that is nobody's working copy, with
    `.env.prod` and `image.env` beside the compose file (TAP-10322).
-2. Look at the `v<N>` tags numbered above the live one, newest first. A tag counts
+2. Look at the `v<N>` tags numbered above the pinned one, newest first. A tag counts
    only if its signature verifies against `allowed_signers`, the name inside the
    signed tag object is the name it was pushed as (an old tag object pushed again
    under a higher number is refused), the commit it names is on `origin/main`, and
@@ -158,6 +166,14 @@ class Refusal(Exception):
 
 
 @dataclass(frozen=True)
+class Signed:
+    """A tag whose signature, name and signer hold, and the object that was signed."""
+
+    signer: str
+    tag_object: str
+
+
+@dataclass(frozen=True)
 class Config:
     checkout: Path
     allowed_signers: Path
@@ -270,15 +286,17 @@ class Deployer:
             self.log("No release tag yet.")
             return None
 
-        live_tag = self.live_tag()
-        live_number = (tag_number(live_tag) if live_tag else None) or 0
+        # The floor holds even when the pinned tag no longer verifies: otherwise
+        # replacing that tag would let an older approval ship.
+        pinned = self.pinned_tag()
+        floor = tag_number(pinned) or 0
         newer = sorted(
-            (t for t in tags if (tag_number(t) or 0) > live_number),
+            (t for t in tags if (tag_number(t) or 0) > floor),
             key=lambda t: tag_number(t) or 0,
             reverse=True,
         )
         if not newer:
-            self.log(f"{live_tag} is live and is the newest release tag.")
+            self.log(f"{pinned} is live and no release tag is newer.")
             return None
 
         # Newest first, skipping any tag that is not an approval. An unsigned `v99`
@@ -305,6 +323,36 @@ class Deployer:
         Raises Refusal for an approval that must not ship and must not be skipped
         either: skipping it would ship an older approval it supersedes.
         """
+        signed = self.signed_approval(tag)
+        if isinstance(signed, str):
+            return signed
+        on_main = self._cmd(
+            "git", "merge-base", "--is-ancestor", f"{tag}^{{commit}}", "origin/main"
+        )
+        if on_main.returncode != 0:
+            return "signed, but names a commit that is not on origin/main"
+        signer = signed.signer
+        if signer == COORDINATOR_PRINCIPAL:
+            problem = self.problem_with_coordinator_release(tag, signed.tag_object)
+            if problem is not None:
+                return f"signed by the coordinator, but {problem}"
+        if self.coordinator_is_listed():
+            carried = self._cmd("git", "show", f"{tag}^{{commit}}:scripts/deploy_release.py")
+            if carried.returncode != 0 or RULES_LINE not in carried.stdout.split("\n"):
+                raise Refusal(
+                    f"{tag} is approved, but its release would install a deploy script that "
+                    f"accepts any key in {self.config.allowed_signers} with no rules, while "
+                    f"{COORDINATOR_PRINCIPAL} is listed there. No older tag is shipped in "
+                    "its place"
+                )
+        self.log(f"{tag} is signed by {signer} and is on origin/main.")
+        return None
+
+    def signed_approval(self, tag: str) -> Signed | str:
+        """`tag` as signed by someone who approves releases, or why it is not.
+
+        What a new release and the live one must both pass.
+        """
         verified = self._cmd(
             "git",
             "-c",
@@ -324,32 +372,13 @@ class Deployer:
         headers = shown.stdout.partition("\n\n")[0].split("\n")
         if [line for line in headers if line.startswith("tag ")] != [f"tag {tag}"]:
             return "signed, but under another name than the one it was pushed as"
-        on_main = self._cmd(
-            "git", "merge-base", "--is-ancestor", f"{tag}^{{commit}}", "origin/main"
-        )
-        if on_main.returncode != 0:
-            return "signed, but names a commit that is not on origin/main"
         signer = match.group(1)
         if signer == self.config.owner_principal:
             if CLAIMS_COORDINATOR.search(shown.stdout):
                 return "says the coordinator approved it, but is signed with the owner's key"
-        elif signer == COORDINATOR_PRINCIPAL:
-            problem = self.problem_with_coordinator_release(tag, shown.stdout)
-            if problem is not None:
-                return f"signed by the coordinator, but {problem}"
-        else:
+        elif signer != COORDINATOR_PRINCIPAL:
             return f"signed by {signer}, who does not approve releases"
-        if self.coordinator_is_listed():
-            carried = self._cmd("git", "show", f"{tag}^{{commit}}:scripts/deploy_release.py")
-            if carried.returncode != 0 or RULES_LINE not in carried.stdout.split("\n"):
-                raise Refusal(
-                    f"{tag} is approved, but its release would install a deploy script that "
-                    f"accepts any key in {self.config.allowed_signers} with no rules, while "
-                    f"{COORDINATOR_PRINCIPAL} is listed there. No older tag is shipped in "
-                    "its place"
-                )
-        self.log(f"{tag} is signed by {signer} and is on origin/main.")
-        return None
+        return Signed(signer, shown.stdout)
 
     def coordinator_is_listed(self) -> bool:
         """Whether any `allowed_signers` line names the coordinator as a principal.
@@ -385,8 +414,15 @@ class Deployer:
         if said["Decided-commit"] != commit:
             return f"`Decided-commit:` is not the tagged commit, {commit}"
         live = self.live_tag()
-        if live is None or tag_number(live) is None:
-            return "no release tag is live to roll back to; the first release is the owner's"
+        if live is None:
+            pinned = self.pinned_tag()
+            exists = self._cmd("git", "rev-parse", "--verify", "--quiet", f"refs/tags/{pinned}")
+            if exists.returncode != 0:
+                return "no release tag is live to roll back to; the first release is the owner's"
+            return (
+                f"image.env pins {pinned}, but tag {pinned} no longer passes the checks on the "
+                "live commit; the owner's next release clears it"
+            )
         if said["Rollback"] != live:
             return f"`Rollback:` is not the live release tag, {live}"
         descends = self._cmd("git", "merge-base", "--is-ancestor", "HEAD", commit)
@@ -394,9 +430,28 @@ class Deployer:
             return "the tagged commit is not ahead of the live one"
         return None
 
+    def pinned_tag(self) -> str:
+        """The tag of the image `image.env` pins, which is the release that is live."""
+        pin, _ = self.current_pin()
+        tag = pin.partition("@")[0].rpartition(":")[2]
+        if tag_number(tag) is None:
+            raise Refusal(
+                f"{self.config.image_file} pins {tag}, which is not a release tag (v<N>), so "
+                "there is no telling which release is live"
+            )
+        return tag
+
     def live_tag(self) -> str | None:
-        live = self._cmd("git", "describe", "--exact-match", "--tags", "--match", "v*", "HEAD")
-        return live.stdout.strip() if live.returncode == 0 else None
+        """The pinned release, while its tag still vouches for the commit checked out.
+
+        Any tag can be pushed on the live commit, so the tags there do not say which
+        release is live; the pin does.
+        """
+        tag = self.pinned_tag()
+        tagged = self._cmd("git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}")
+        if tagged.returncode != 0 or tagged.stdout.strip() != self._git("rev-parse", "HEAD"):
+            return None
+        return None if isinstance(self.signed_approval(tag), str) else tag
 
     def current_pin(self) -> tuple[str, str]:
         """The pinned image `image.env` names now, and the repository it is in.
@@ -584,8 +639,8 @@ class Deployer:
     def recover(self) -> int | None:
         """A tick that was killed mid-deploy left its attempt behind.
 
-        The checkout already sits at that tag, so without this the next tick would
-        read it as live and the half-finished deploy would stand. It is a failure, and
+        The checkout and `image.env` may already name that tag, so without this the next
+        tick would read it as live and the half-finished deploy would stand. It is a failure, and
         it is rolled back like one. The exit code, or None when the record turned out
         to be stale and this tick should carry on.
         """

@@ -16,8 +16,9 @@
 # rather than drop a different approver already in the file.
 #
 # Only the principal you name is copied. That matters: the source file may also list
-# keys whose signatures mean something else, such as WebsiteDup's release bot, and a
-# signature from a key in the SaveTheDate file IS a production approval.
+# keys whose signatures mean something else, such as WebsiteDup's release bot. In the
+# SaveTheDate file, only the owner's signature, and before go-live the coordinator's,
+# approves a production release, and the owner's key is what this script copies.
 #
 # The `git pull` is in the command line, not in this script, because on a box that
 # has never seen this script it does not exist until the pull has run.
