@@ -757,16 +757,46 @@ def test_a_live_tag_that_was_replaced_ships_nothing_older_and_the_owner_can_move
     assert world.host.calls == []
 
     world.tag("v3", world.coordinator, message=_decision(newer, Rollback="v2"))
-    _assert_refused(
-        world,
-        "v3",
-        "image.env pins v2, but tag v2 no longer passes the checks on the live commit; "
-        "the owner's next release clears it",
-    )
+    _assert_tick_refused_for_a_replaced_live_tag(world, "v3")
 
     world.tag("v4", world.bill)
     assert world.deploy() == EXIT_DONE
     assert world.head() == newer
+
+
+def _assert_tick_refused_for_a_replaced_live_tag(world: World, tag: str) -> None:
+    before, pin = world.head(), world.pin()
+    assert world.deploy() == EXIT_REFUSED
+    assert world.head() == before
+    assert world.pin() == pin
+    assert world.host.calls == []
+    refused = next(line for line in world.log if line.startswith("REFUSED:"))
+    assert f"{tag} is signed by the coordinator" in refused
+    assert (
+        "image.env pins v2, but tag v2 no longer passes the checks on the live commit; "
+        "the owner's next release clears it"
+    ) in refused
+
+
+@pytest.mark.parametrize("failed_before", [False, True], ids=["new", "in-failed-tags"])
+def test_a_replaced_live_tag_does_not_let_an_older_approval_ship_under_a_newer_one(
+    world: World, failed_before: bool
+) -> None:
+    """The coordinator's v4 supersedes the owner's v3, whether or not v4 can ship."""
+    live = _live_v2_over_v1(world)
+    world.commit("release three")
+    world.push_main()
+    world.tag("v3", world.bill)
+    newer = world.commit("release four")
+    world.push_main()
+    world.tag("v4", world.coordinator, message=_decision(newer, Rollback="v2"))
+    _git(world.dev, "tag", "-f", "-a", "v2", "-m", "v2", live)
+    _git(world.dev, "push", "-q", "--force", "origin", "v2")
+    if failed_before:
+        world.config.state_dir.mkdir(parents=True, exist_ok=True)
+        world.config.failed_tags_file.write_text("v4\n")
+
+    _assert_tick_refused_for_a_replaced_live_tag(world, "v4")
 
 
 def test_a_pinned_tag_that_is_not_a_release_number_refuses_the_tick(world: World) -> None:

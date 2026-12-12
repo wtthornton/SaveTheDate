@@ -335,7 +335,12 @@ it13 refuses the coordinator's tag unless it has exactly one filled line each of
 `Decided-commit` and `Rollback`; `Decided-commit` is the tagged commit's full sha;
 `Rollback` is exactly the live tag, which is the tag `~/srv/savethedate/image.env`
 pins on it13 (the `v<N>` in `:v<N>@sha256:`); and the tagged commit is ahead of the
-live one. It also refuses a tag signed
+live one. If the pinned tag still exists
+but no longer passes the checks on the live commit (pushed again unsigned, moved to
+another commit, or its signer's key gone from the file), a coordinator tag that gets
+that far refuses the whole tick with `image.env pins vN, but tag vN no longer passes
+the checks on the live commit`. No older tag ships in its place; Bill's next release,
+numbered above it, clears it. It also refuses a tag signed
 with Bill's key whose `Approved-via` line names the coordinator, a tag signed by any
 other principal, and an old tag object pushed again under a new number. While
 it13's `allowed_signers` lists the coordinator, it also refuses any tag, Bill's too,
@@ -522,13 +527,13 @@ cd ~/srv/savethedate && deploy/setup-deploy.sh ~/.config/websitedup/allowed_sign
 
 An unchanged signers file is left alone. Once the coordinator key is added (below),
 a rerun refuses, because the file lists a second principal. To rotate Bill's key
-then, remove the coordinator line, rerun this, and add the coordinator again. Where
-another section says to rerun this only to reinstall, run `deploy/install-timers.sh`
-instead.
+then, remove the coordinator line and rerun this. Where another section says to rerun
+this only to reinstall, run `deploy/install-timers.sh` instead.
 
-After a rotation, a live tag signed with the old key no longer verifies, so a
-coordinator tag is refused with `image.env pins vN, but tag vN no longer passes the
-checks on the live commit`; Bill's next signed release clears it.
+After a rotation, a live tag signed with the old key no longer verifies, and
+`deploy/trust-coordinator-key.sh` refuses until the live commit has a tag signed with
+the new key. So sign the next release with the new key, wait until it is live, and only
+then add the coordinator again (below).
 
 `install-timers.sh` on its own will not enable `savethedate-deploy.timer` until
 `allowed_signers` exists and is non-empty.

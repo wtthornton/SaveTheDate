@@ -22,10 +22,12 @@ change"), and every other principal is refused:
 "Live" means the tag `image.env` pins, never whatever tag describes the checkout's
 commit: anyone who can push can tag that commit. The pinned tag is the live release
 only while it still names the checked-out commit, verifies, carries its own name and
-has a signer who may approve. When it does not, there is nothing to name as a
-`Rollback`, so no coordinator tag counts until the owner releases again. Its number is
-still the floor. A pin whose tag is not `v<N>`, or an `image.env` with no readable
-pin, refuses the tick once there is any release tag.
+has a signer who may approve. When that tag exists and does not, there is nothing to
+name as a `Rollback`, and a coordinator tag that reaches this check refuses the tick,
+even one that failed before: it still supersedes the older approvals, so none of them
+ships in its place. A newer tag from the owner clears it. Its number is still the floor.
+A pin whose tag is not `v<N>`, or an `image.env` with no readable pin, refuses the tick
+once there is any release tag.
 
 The principal is the one `git tag -v` reports on stderr. Its stdout is the tag
 message, which whoever made the tag wrote.
@@ -419,9 +421,11 @@ class Deployer:
             exists = self._cmd("git", "rev-parse", "--verify", "--quiet", f"refs/tags/{pinned}")
             if exists.returncode != 0:
                 return "no release tag is live to roll back to; the first release is the owner's"
-            return (
-                f"image.env pins {pinned}, but tag {pinned} no longer passes the checks on the "
-                "live commit; the owner's next release clears it"
+            # Not a skip: an older approval must not ship in place of this newer one.
+            raise Refusal(
+                f"{tag} is signed by the coordinator, but image.env pins {pinned}, but tag "
+                f"{pinned} no longer passes the checks on the live commit; the owner's next "
+                "release clears it. No older tag is shipped in its place"
             )
         if said["Rollback"] != live:
             return f"`Rollback:` is not the live release tag, {live}"
