@@ -54,19 +54,21 @@ Two sets of records now describe the same site. This ADR ends the old one.
 
 **Shutdown, not done yet:**
 
-- WebsiteDup's standing step `retire-tapphouse-stack` (TAP-16079) stops the old stack on
-  it13. It runs only after the four names read live as 301s to `https://lisabill.vegas`,
-  and after the B2 copy of WebsiteDup's `savethedate-enhanced` capture backup is verified.
-  Nothing in this repository runs it.
-- The order is fixed: disable the deploy, backup and restore-drill timers and the
-  `cloudflared-tapphouse` tunnel first, then `scripts/prod.sh down` (never with `-v`). The
-  timers go first because the deploy timer could otherwise bring the stack back up.
-- The commands are in `docs/RUNBOOK.md`, under "Retiring the old stack on it13".
+- Two standing WebsiteDup steps do the work (TAP-16079). Nothing in this repository runs
+  them, and no operator does.
+- The redirect is a Cloudflare rule only. It deletes no DNS record.
+- WebsiteDup's step `retire-tapphouse-stack` stops the old stack on it13, and only after
+  the four names read live as 301s to `https://lisabill.vegas`. Its order is fixed:
+  1. a `pg_dump` of this project's Postgres to a kept archive, restored to a scratch
+     database and checked by row count;
+  2. the deploy, backup and restore-drill timers disabled, the deploy timer first, since it
+     could otherwise bring the stack back up;
+  3. `docker compose stop` on the `savethedate-prod` project, never `down` and never `-v`;
+  4. `cloudflared-tapphouse` disabled last.
+- The details are in `docs/RUNBOOK.md`, under "Retiring the old stack on it13".
 
 **Rollback:**
 
-- Enable the same timers and tunnel (`systemctl --user enable --now`), then run
-  `scripts/prod.sh up`.
-- DNS: delete the four redirect rules and placeholder records and recreate the four CNAME
-  records, whose exact content the TAP-16079 step entry pins.
+- Enable `cloudflared-tapphouse`, run `scripts/prod.sh up`, then enable the three timers.
+- DNS: delete the four redirect rules. The CNAMEs were never removed.
 - The full steps are in `docs/RUNBOOK.md`.
