@@ -9,15 +9,12 @@ Hosts read the responses back off the guest list.
 It also serves **two pages that need no token**: a public save-the-date card, and a
 welcome at the root of the wedding site for anyone who arrives without their link.
 
-**Status:** live. Guest pages, host authentication, per-host scoping, rate
-limiting, a host dashboard with per-day headcounts, CSV import and export, email
-delivery with per-guest delivery state, and the two public pages — running in
-production on `wedding.tapphouse.co` and `savethedate.tapphouse.co` since 2026-09-17,
-on their own database. 273 tests against a real Postgres.
-
-What is left is mostly not code: an off-machine home for the backups, error reporting,
-and real photographs. Until the backups actually leave this machine, keep invented guests
-only — losing the guest list has no recovery path.
+**Status: retired.** The wedding site is now WebsiteDup's `sites/savethedate-enhanced`,
+live at `https://lisabill.vegas` (`www` redirects there). This repository is no longer
+deployed. The old stack ran on `wedding.tapphouse.co` and `savethedate.tapphouse.co`
+until it was retired, and its production database was emptied on 2026-09-17.
+See [ADR 0001](docs/adr/0001-retire-savethedate-for-lisabill-vegas.md) for the decision
+and `docs/RUNBOOK.md` for the shutdown and rollback. Do not build new work on this code.
 
 ## Stack
 
@@ -118,10 +115,10 @@ a named tunnel from the home lab.
 
 | Hostname | Serves | State |
 | --- | --- | --- |
-| `wedding.tapphouse.co` | Production — the wedding site | **Live** since 2026-09-17 |
-| `dev-wedding.tapphouse.co` | The review instance | **Live** |
-| `savethedate.tapphouse.co` | Production — the save-the-date card | **Live** since 2026-09-17 |
-| `dev-savethedate.tapphouse.co` | The save-the-date card on the review instance | **Live** |
+| `wedding.tapphouse.co` | Production — the wedding site (old stack) | Retired → 301 to lisabill.vegas (TAP-16079) |
+| `dev-wedding.tapphouse.co` | The review instance (old stack) | Retired → 301 to lisabill.vegas (TAP-16079) |
+| `savethedate.tapphouse.co` | Production — the save-the-date card (old stack) | Retired → 301 to lisabill.vegas (TAP-16079) |
+| `dev-savethedate.tapphouse.co` | The save-the-date card on the review instance (old stack) | Retired → 301 to lisabill.vegas (TAP-16079) |
 | `home.tapphouse.co` | Home Assistant (Nabu Casa) | Pre-existing, untouched |
 
 Two public faces, one codebase, one app per stack. **Both live at `/`**, and the

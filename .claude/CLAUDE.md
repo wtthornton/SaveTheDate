@@ -1,5 +1,11 @@
 # SaveTheDate
 
+> **RETIRED 2026-12-15. Superseded.** The wedding site is WebsiteDup's
+> `sites/savethedate-enhanced`, live at `https://lisabill.vegas`. See
+> [ADR 0001](../docs/adr/0001-retire-savethedate-for-lisabill-vegas.md). The Commands,
+> Invariants and Never sections below are historical, kept for the record. Do not build,
+> deploy or run anything from them. New work goes to WebsiteDup's `sites/savethedate-enhanced`.
+
 FastAPI + PostgreSQL. Server-rendered Jinja2 + htmx 2.x + Tailwind. No Node toolchain.
 
 ## Commands
