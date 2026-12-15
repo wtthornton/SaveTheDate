@@ -18,40 +18,65 @@ move.
 ## Retiring the old stack on it13
 
 **Not done yet.** No operator runs this. Two standing WebsiteDup steps do it (TAP-16079),
-and nothing in this repository runs either of them.
+and nothing in this repository runs either of them. Nothing has run yet.
 
-1. **The redirect.** A Cloudflare redirect rule sends each of `wedding.tapphouse.co`,
-   `savethedate.tapphouse.co`, `dev-wedding.tapphouse.co` and `dev-savethedate.tapphouse.co`
-   to `https://lisabill.vegas` with a 301, keeping the path and query. It is a rule only:
-   it deletes no DNS record, and each CNAME into this project's tunnel stays as it is.
-2. **The shutdown** (`retire-tapphouse-stack`). It runs only after all four names read live
-   as 301s to `https://lisabill.vegas`. In this order, on it13:
-   1. Dump this project's Postgres with `pg_dump` to an archive that is kept, then restore
-      that dump into a scratch database and check its row counts. A dump that has not been
-      restored does not count.
-   2. Disable `savethedate-deploy.timer`, `savethedate-backup.timer` and
-      `savethedate-restore-drill.timer`. The deploy timer goes first because it could
-      otherwise bring the stack back up.
-   3. `docker compose stop` the `savethedate-prod` project. This is `stop`, never `down`,
+1. **The redirect** (`redirect-tapphouse-wedding`). A Cloudflare redirect rule sends each of
+   `wedding.tapphouse.co`, `savethedate.tapphouse.co`, `dev-wedding.tapphouse.co` and
+   `dev-savethedate.tapphouse.co` to `https://lisabill.vegas` with a 301, keeping the path and
+   query. It is a rule only: it deletes no DNS record, and each CNAME into this project's
+   tunnel stays as it is.
+2. **The shutdown** (`retire-tapphouse-stack`). It runs only after the redirect is seen
+   working. Before it changes anything, it checks that:
+   - all four old addresses answer 301 to `https://lisabill.vegas`, with the same path and query;
+   - the units exist on it13;
+   - `docker compose -p savethedate-prod ps` answers;
+   - the guest count is 0. A guest still in the old database stops the run; it is not a warning.
+
+   Then it runs these stages in order, on it13. The first stage that fails ends the run, and
+   no later stage runs.
+   1. Run SaveTheDate's own `savethedate-backup.service`.
+   2. Run its `savethedate-restore-drill.service`.
+   3. Copy the newest `.backups/savethedate-*.dump` and its manifest to
+      `~/srv/savethedate-retired/` (mode 700).
+   4. Disable `savethedate-deploy.timer`. It goes first, so nothing starts the stack again
+      while it is stopped.
+   5. `docker compose -p savethedate-prod stop`, run from `/`. This is `stop`, never `down`,
       and never `-v`. The containers and the volume both stay.
-   4. Disable `cloudflared-tapphouse` last.
+   6. Disable `savethedate-backup.timer` and `savethedate-restore-drill.timer`.
+   7. Disable `cloudflared-tapphouse` last.
+
+   Stages 1 to 3 leave the stack running. A run that stops in one of them has disabled and
+   stopped nothing.
+
+**If the step stops partway**, do not guess; read the outcome it reports.
+
+- It stopped before the stack was stopped (`backup-failed`, `drill-failed`, `keep-failed`,
+  `deploy-timer-not-disabled` or `out-of-time`): the stack is still running. Send a new
+  request for the step; do not finish by hand, which would stop the stack with no fresh backup.
+- It stopped at the stack stage or later (`stack-not-stopped`, `backup-timers-not-disabled`,
+  `tunnel-not-disabled`), or its outcome was lost: finish the remaining stages by hand,
+  following "Finish by hand" in ADR-TAP-16079 in WebsiteDup.
 
 **What is kept:**
 
 - The Docker volume for the `savethedate-prod` project. It holds the database, and it is not removed.
 - The stopped containers and the Docker images.
-- The verified `pg_dump` archive taken by the shutdown step.
+- The copy of the newest dump and its manifest in `~/srv/savethedate-retired/`.
 - `~/srv/savethedate`, including the backup dumps in `.backups/`.
 - The four CNAME records.
 - This repository.
 
 **Rollback**, to bring the old stack back:
 
-1. `systemctl --user enable --now cloudflared-tapphouse`
-2. In `~/srv/savethedate`, run `scripts/prod.sh up`.
+1. `systemctl --user enable --now cloudflared-tapphouse.service`
+2. Start the stack: `docker compose -p savethedate-prod start`, run from `/`, or in
+   `~/srv/savethedate`, `scripts/prod.sh up`.
 3. `systemctl --user enable --now savethedate-deploy.timer savethedate-backup.timer savethedate-restore-drill.timer`
-4. DNS: in WebsiteDup, delete the four redirect rules. The CNAMEs were never removed, so
-   the names reach this stack again.
+4. In Cloudflare's redirect rules for the `tapphouse.co` zone, delete the four rules naming
+   the four hostnames. The CNAMEs were never removed, so the names reach this stack again
+   once it is running.
+
+The new backup and its copy stay. Nothing was removed.
 
 ## The one thing that matters
 
