@@ -1,5 +1,11 @@
 # SaveTheDate
 
+> **RETIRED 2026-12-15. Superseded.** The wedding site is WebsiteDup's
+> `sites/savethedate-enhanced`, live at `https://lisabill.vegas`. See
+> [ADR 0001](../docs/adr/0001-retire-savethedate-for-lisabill-vegas.md). The Commands,
+> Invariants and Never sections below are historical, kept for the record. Do not build,
+> deploy or run anything from them. New work goes to WebsiteDup's `sites/savethedate-enhanced`.
+
 FastAPI + PostgreSQL. Server-rendered Jinja2 + htmx 2.x + Tailwind. No Node toolchain.
 
 ## Commands
@@ -37,7 +43,7 @@ FastAPI + PostgreSQL. Server-rendered Jinja2 + htmx 2.x + Tailwind. No Node tool
   Migrations run as a one-shot `migrate` service the app waits on, never on app boot.
 - Backups: `scripts/backup.sh` nightly, `scripts/restore-drill.sh` weekly, both as
   systemd **user** timers (`deploy/install-timers.sh`). The drill restores the newest
-  off-machine dump into a scratch database and compares row counts against a manifest
+  dump into a scratch database and compares row counts against a manifest
   taken at dump time. **A backup nobody has restored is a hypothesis** — if you change
   the schema, the drill is what tells you the old dumps still load.
 - CSS: `~/.local/bin/tailwindcss -i app/static/src/app.css -o app/static/app.css`

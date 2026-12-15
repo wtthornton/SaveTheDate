@@ -1,5 +1,11 @@
 # Runbook — the Lisa & Bill wedding site
 
+> **Retired 2026-12-15.** The wedding site now lives at `https://lisabill.vegas`, served by
+> WebsiteDup's `sites/savethedate-enhanced`. Everything below describes the old stack on
+> it13, which is being shut down. The decision and timeline are in
+> [ADR 0001](adr/0001-retire-savethedate-for-lisabill-vegas.md). Do not run the production
+> commands in this file for any new purpose.
+
 **Who this is for:** whoever is fixing this while Bill cannot be reached. It assumes
 you are comfortable with Linux, Docker and SSH, and assumes you have never seen this
 project before. You do not need to understand the application to follow it.
@@ -8,6 +14,44 @@ project before. You do not need to understand the application to follow it.
 move.
 
 ---
+
+## Retiring the old stack on it13
+
+**Not done yet.** No operator runs this. Two standing WebsiteDup steps do it (TAP-16079),
+and nothing in this repository runs either of them.
+
+1. **The redirect.** A Cloudflare redirect rule sends each of `wedding.tapphouse.co`,
+   `savethedate.tapphouse.co`, `dev-wedding.tapphouse.co` and `dev-savethedate.tapphouse.co`
+   to `https://lisabill.vegas` with a 301, keeping the path and query. It is a rule only:
+   it deletes no DNS record, and each CNAME into this project's tunnel stays as it is.
+2. **The shutdown** (`retire-tapphouse-stack`). It runs only after all four names read live
+   as 301s to `https://lisabill.vegas`. In this order, on it13:
+   1. Dump this project's Postgres with `pg_dump` to an archive that is kept, then restore
+      that dump into a scratch database and check its row counts. A dump that has not been
+      restored does not count.
+   2. Disable `savethedate-deploy.timer`, `savethedate-backup.timer` and
+      `savethedate-restore-drill.timer`. The deploy timer goes first because it could
+      otherwise bring the stack back up.
+   3. `docker compose stop` the `savethedate-prod` project. This is `stop`, never `down`,
+      and never `-v`. The containers and the volume both stay.
+   4. Disable `cloudflared-tapphouse` last.
+
+**What is kept:**
+
+- The Docker volume for the `savethedate-prod` project. It holds the database, and it is not removed.
+- The stopped containers and the Docker images.
+- The verified `pg_dump` archive taken by the shutdown step.
+- `~/srv/savethedate`, including the backup dumps in `.backups/`.
+- The four CNAME records.
+- This repository.
+
+**Rollback**, to bring the old stack back:
+
+1. `systemctl --user enable --now cloudflared-tapphouse`
+2. In `~/srv/savethedate`, run `scripts/prod.sh up`.
+3. `systemctl --user enable --now savethedate-deploy.timer savethedate-backup.timer savethedate-restore-drill.timer`
+4. DNS: in WebsiteDup, delete the four redirect rules. The CNAMEs were never removed, so
+   the names reach this stack again.
 
 ## The one thing that matters
 
@@ -62,7 +106,7 @@ It does not need `~/code` to exist, and nothing in it is built on this machine.
 | `.env.prod` | The secrets: the database password. Not in git. |
 | `.env.backup` | The backup bucket's credentials. Not in git. |
 | `image.env` | The image production runs, pinned by tag and digest. One line, not in git. The deploy unit writes it. |
-| `.backups/` | A week of local dump copies. The real backups are off this machine. |
+| `.backups/` | A week of local dump copies. |
 
 The moving parts:
 
@@ -496,6 +540,8 @@ an unchanged schema.
 
 ### One-time setup on it13 (Bill)
 
+> **Historical. Never run this.** Kept for the record of how the old stack was installed.
+
 The deploy unit runs an **installed copy** of `scripts/deploy_release.py` from
 `~/.local/libexec/savethedate/`, not the copy in the checkout. The checkout is the
 thing it moves, and the code that decides what ships must not move with it. This
@@ -544,6 +590,8 @@ and are not affected.
 
 ### Adding the coordinator key (Bill, once; not done yet)
 
+> **Historical. Never run this.** The old stack is retired; see the banner at the top.
+
 The key exists on nlt-dev at `~/.config/savethedate/coordinator_release_key`. it13
 does not trust it yet. After Bill's first signed release that carries
 `deploy/trust-coordinator-key.sh` is live, Bill runs this once on it13:
@@ -561,6 +609,8 @@ copy is ever installed again (a rollback or a hand install from before these rul
 remove the line first.
 
 ### Go-live checklist (Bill)
+
+> **Historical. Never run this.** The old stack is retired; see the banner at the top.
 
 Before real guests depend on the site, the coordinator stops being a signer:
 
