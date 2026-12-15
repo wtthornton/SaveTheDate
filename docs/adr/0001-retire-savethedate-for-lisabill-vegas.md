@@ -67,7 +67,9 @@ Two sets of records now describe the same site. This ADR ends the old one.
   4. `docker compose -p savethedate-prod stop`, run from `/`, never `down` and never `-v`;
   5. the backup and restore-drill timers disabled;
   6. `cloudflared-tapphouse` disabled last.
-- If the step stops partway, it is finished by hand per ADR-TAP-16079 in WebsiteDup.
+- If the step stops before the stack is stopped, the stack is still running and a new request
+  is sent. If it stops at the stack stage or later, or its outcome is lost, the rest is
+  finished by hand per "Finish by hand" in ADR-TAP-16079 in WebsiteDup.
 - The details are in `docs/RUNBOOK.md`, under "Retiring the old stack on it13".
 
 **Rollback:**
@@ -75,5 +77,6 @@ Two sets of records now describe the same site. This ADR ends the old one.
 - Enable `cloudflared-tapphouse`, start the stack (`docker compose -p savethedate-prod start`
   from `/`, or `scripts/prod.sh up`), then enable the three timers. The new backup and its
   copy stay.
-- DNS: delete the four redirect rules. The CNAMEs were never removed.
+- Delete the four rules in Cloudflare's redirect rules for the `tapphouse.co` zone. The
+  CNAMEs were never removed.
 - The full steps are in `docs/RUNBOOK.md`.

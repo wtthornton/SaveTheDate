@@ -48,8 +48,14 @@ and nothing in this repository runs either of them. Nothing has run yet.
    Stages 1 to 3 leave the stack running. A run that stops in one of them has disabled and
    stopped nothing.
 
-**If the step stops partway**, do not guess. Finish the stages by hand, following "Finish by
-hand" in ADR-TAP-16079 in WebsiteDup.
+**If the step stops partway**, do not guess; read the outcome it reports.
+
+- It stopped before the stack was stopped (`backup-failed`, `drill-failed`, `keep-failed`,
+  `deploy-timer-not-disabled` or `out-of-time`): the stack is still running. Send a new
+  request for the step; do not finish by hand, which would stop the stack with no fresh backup.
+- It stopped at the stack stage or later (`stack-not-stopped`, `backup-timers-not-disabled`,
+  `tunnel-not-disabled`), or its outcome was lost: finish the remaining stages by hand,
+  following "Finish by hand" in ADR-TAP-16079 in WebsiteDup.
 
 **What is kept:**
 
@@ -62,12 +68,13 @@ hand" in ADR-TAP-16079 in WebsiteDup.
 
 **Rollback**, to bring the old stack back:
 
-1. `systemctl --user enable --now cloudflared-tapphouse`
+1. `systemctl --user enable --now cloudflared-tapphouse.service`
 2. Start the stack: `docker compose -p savethedate-prod start`, run from `/`, or in
    `~/srv/savethedate`, `scripts/prod.sh up`.
 3. `systemctl --user enable --now savethedate-deploy.timer savethedate-backup.timer savethedate-restore-drill.timer`
-4. DNS: in WebsiteDup, delete the four redirect rules. The CNAMEs were never removed, so
-   the names reach this stack again.
+4. In Cloudflare's redirect rules for the `tapphouse.co` zone, delete the four rules naming
+   the four hostnames. The CNAMEs were never removed, so the names reach this stack again
+   once it is running.
 
 The new backup and its copy stay. Nothing was removed.
 
