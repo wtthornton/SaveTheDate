@@ -17,16 +17,21 @@ move.
 
 ## Retiring the old stack on it13
 
-**Operator step. Not done yet.** The operator runs this on it13, from
-`~/srv/savethedate`. Nothing in this section runs on its own.
+**Not done yet.** This is no longer an operator step. WebsiteDup's standing step
+`retire-tapphouse-stack` (TAP-16079) runs it. It runs only after the four names below read
+live as 301s to `https://lisabill.vegas`, and after the B2 copy of WebsiteDup's
+`savethedate-enhanced` capture backup is verified. Nothing in this repository runs it.
 
-Stop the stack and its timers and tunnel, in this order:
+The order matters. Stop the timers and the tunnel first, then the stack, from
+`~/srv/savethedate`:
 
 ```bash
+systemctl --user disable --now savethedate-deploy.timer savethedate-backup.timer savethedate-restore-drill.timer cloudflared-tapphouse
 cd ~/srv/savethedate
 scripts/prod.sh down
-systemctl --user disable --now savethedate-deploy.timer savethedate-backup.timer savethedate-restore-drill.timer cloudflared-tapphouse
 ```
+
+The timers go first because the deploy timer could otherwise bring the stack back up.
 
 Never add `-v` to `scripts/prod.sh down`. The volume is the database.
 
@@ -35,14 +40,14 @@ Never add `-v` to `scripts/prod.sh down`. The volume is the database.
 - The Docker volume for the `savethedate-prod` project. It holds the database, and it is not removed.
 - The Docker images.
 - `~/srv/savethedate`, including `.backups/`.
-- The off-machine backup dumps.
+- The backup dumps in `~/srv/savethedate/.backups/`.
 - This repository.
 
 **Rollback**, to bring the old stack back:
 
 1. `systemctl --user enable --now savethedate-deploy.timer savethedate-backup.timer savethedate-restore-drill.timer cloudflared-tapphouse`
 2. In `~/srv/savethedate`, run `scripts/prod.sh up`.
-3. In WebsiteDup, delete the four redirect rules and the placeholder records for `wedding.tapphouse.co`, `savethedate.tapphouse.co`, `dev-wedding.tapphouse.co` and `dev-savethedate.tapphouse.co`. Then recreate their CNAME records.
+3. DNS: in WebsiteDup, delete the four redirect rules and placeholder records and recreate the four CNAME records, whose exact content the TAP-16079 step entry pins. The four names are `wedding.tapphouse.co`, `savethedate.tapphouse.co`, `dev-wedding.tapphouse.co` and `dev-savethedate.tapphouse.co`.
 
 ## The one thing that matters
 
@@ -97,7 +102,7 @@ It does not need `~/code` to exist, and nothing in it is built on this machine.
 | `.env.prod` | The secrets: the database password. Not in git. |
 | `.env.backup` | The backup bucket's credentials. Not in git. |
 | `image.env` | The image production runs, pinned by tag and digest. One line, not in git. The deploy unit writes it. |
-| `.backups/` | A week of local dump copies. The real backups are off this machine. |
+| `.backups/` | A week of local dump copies. |
 
 The moving parts:
 

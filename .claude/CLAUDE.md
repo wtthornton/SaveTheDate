@@ -43,7 +43,7 @@ FastAPI + PostgreSQL. Server-rendered Jinja2 + htmx 2.x + Tailwind. No Node tool
   Migrations run as a one-shot `migrate` service the app waits on, never on app boot.
 - Backups: `scripts/backup.sh` nightly, `scripts/restore-drill.sh` weekly, both as
   systemd **user** timers (`deploy/install-timers.sh`). The drill restores the newest
-  off-machine dump into a scratch database and compares row counts against a manifest
+  dump into a scratch database and compares row counts against a manifest
   taken at dump time. **A backup nobody has restored is a hypothesis** — if you change
   the schema, the drill is what tells you the old dumps still load.
 - CSS: `~/.local/bin/tailwindcss -i app/static/src/app.css -o app/static/app.css`

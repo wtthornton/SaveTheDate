@@ -9,10 +9,10 @@ Hosts read the responses back off the guest list.
 It also serves **two pages that need no token**: a public save-the-date card, and a
 welcome at the root of the wedding site for anyone who arrives without their link.
 
-**Status: retired.** The wedding site is now WebsiteDup's `sites/savethedate-enhanced`,
-live at `https://lisabill.vegas` (`www` redirects there). This repository is no longer
-deployed. The old stack ran on `wedding.tapphouse.co` and `savethedate.tapphouse.co`
-until it was retired, and its production database was emptied on 2026-09-17.
+**Status: being retired.** The wedding site is now WebsiteDup's `sites/savethedate-enhanced`,
+live at `https://lisabill.vegas` (`www` redirects there). The old stack still runs on
+`wedding.tapphouse.co` and `savethedate.tapphouse.co` until its shutdown step runs. Those
+names will 301 to `lisabill.vegas` (TAP-16079).
 See [ADR 0001](docs/adr/0001-retire-savethedate-for-lisabill-vegas.md) for the decision
 and `docs/RUNBOOK.md` for the shutdown and rollback. Do not build new work on this code.
 
@@ -115,10 +115,10 @@ a named tunnel from the home lab.
 
 | Hostname | Serves | State |
 | --- | --- | --- |
-| `wedding.tapphouse.co` | Production — the wedding site (old stack) | Retired → 301 to lisabill.vegas (TAP-16079) |
-| `dev-wedding.tapphouse.co` | The review instance (old stack) | Retired → 301 to lisabill.vegas (TAP-16079) |
-| `savethedate.tapphouse.co` | Production — the save-the-date card (old stack) | Retired → 301 to lisabill.vegas (TAP-16079) |
-| `dev-savethedate.tapphouse.co` | The save-the-date card on the review instance (old stack) | Retired → 301 to lisabill.vegas (TAP-16079) |
+| `wedding.tapphouse.co` | Production — the wedding site (old stack) | Being retired. Will 301 to lisabill.vegas (TAP-16079) |
+| `dev-wedding.tapphouse.co` | The review instance (old stack) | Being retired. Will 301 to lisabill.vegas (TAP-16079) |
+| `savethedate.tapphouse.co` | Production — the save-the-date card (old stack) | Being retired. Will 301 to lisabill.vegas (TAP-16079) |
+| `dev-savethedate.tapphouse.co` | The save-the-date card on the review instance (old stack) | Being retired. Will 301 to lisabill.vegas (TAP-16079) |
 | `home.tapphouse.co` | Home Assistant (Nabu Casa) | Pre-existing, untouched |
 
 Two public faces, one codebase, one app per stack. **Both live at `/`**, and the
@@ -478,6 +478,8 @@ removed, remove its name too.** Which picture goes with which scheduled item is 
 by `segment_image()`, with a fallback so no card can render empty.
 
 ## Known gaps
+
+Historical: written while the stack was live; TAP-7733 was canceled 2026-12-01 as superseded.
 
 These are tracked as epics in the
 [Linear project](https://linear.app/tappscodingagents/project/savethedate-6d14ff49f534)
